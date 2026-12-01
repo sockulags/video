@@ -84,3 +84,41 @@ export async function writeWav(file: string, samples: Int16Array, sampleRate = S
   const body = Buffer.from(samples.buffer, samples.byteOffset, dataBytes);
   await writeFile(file, Buffer.concat([header, body]));
 }
+
+/**
+ * Lägger bakgrundsmusik under rösten: loopas, tonas in/ut och sänks mjukt
+ * ("ducking") under de tidsintervall då någon pratar.
+ */
+export function addMusic(
+  voice: Int16Array,
+  music: Pcm,
+  speech: { start: number; end: number }[],
+  opts: { volume: number; duckTo: number },
+): Int16Array {
+  const n = voice.length;
+  if (!music.samples.length) return voice;
+  const env = new Float32Array(n).fill(1);
+  const ramp = Math.round(0.35 * SAMPLE_RATE);
+  for (const s of speech) {
+    const a = Math.round(s.start * SAMPLE_RATE);
+    const b = Math.round(s.end * SAMPLE_RATE);
+    for (let i = Math.max(0, a - ramp); i < Math.min(n, b + ramp); i++) {
+      let g = opts.duckTo;
+      if (i < a) g = 1 - (1 - opts.duckTo) * ((i - (a - ramp)) / ramp);
+      else if (i > b) g = opts.duckTo + (1 - opts.duckTo) * ((i - b) / ramp);
+      env[i] = Math.min(env[i], g);
+    }
+  }
+  const fadeIn = Math.round(1.0 * SAMPLE_RATE);
+  const fadeOut = Math.round(2.0 * SAMPLE_RATE);
+  const out = new Int16Array(n);
+  const m = music.samples;
+  for (let i = 0; i < n; i++) {
+    let g = opts.volume * env[i];
+    if (i < fadeIn) g *= i / fadeIn;
+    if (i > n - fadeOut) g *= (n - i) / fadeOut;
+    const v = voice[i] + m[i % m.length] * g;
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(v)));
+  }
+  return out;
+}

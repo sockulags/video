@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installera beroenden
+        run: npm ci
+
+      - name: Installera Chromium (Linux)
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+
+      - name: agent-video setup (Piper + svensk röst + Chromium)
+        run: node bin/agent-video.js setup
+
+      - name: agent-video doctor
+        run: node bin/agent-video.js doctor
+
+      - name: Tester
+        run: npm test
+
+      - name: Rendera demovideon (svensk röst, kontroller, kamera, GIF)
+        run: node bin/agent-video.js render examples/demo-app/demo.yaml -o out/demo.mp4 --json
+
+      - name: Granska (inspect) och städa
+        shell: bash
+        run: |
+          node bin/agent-video.js inspect out/demo.mp4
+          node bin/agent-video.js clean out/demo.mp4
+          node bin/agent-video.js clean --all
+
+      - name: Windows inbyggda röster
+        if: runner.os == 'Windows'
+        run: |
+          node bin/agent-video.js voices --provider windows
+          node bin/agent-video.js render test/fixtures/windows-voice.yaml -o out/windows-voice.mp4 --json
+
+      - name: Spara videorna
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ matrix.os }}
+          path: |
+            out/*.mp4
+            out/*.gif
+            out/*.json
+            examples/demo-app/*.fel-steg*.png
+            test/fixtures/*.fel-steg*.png
+          if-no-files-found: ignore

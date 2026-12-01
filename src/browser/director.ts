@@ -1,5 +1,40 @@
-import type { Locator, Page } from "playwright";
+import path from "node:path";
+import type { BrowserContext, Locator, Page } from "playwright";
 import type { Action } from "../script/schema.js";
+import { collectInteractive } from "../explore.js";
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Ett område där något händer – underlag för kameran. */
+export interface FocusEvent {
+  t: number;
+  box: Box;
+}
+
+export interface CheckResult {
+  step: number;
+  description: string;
+  passed: boolean;
+  t: number;
+  detail?: string;
+}
+
+export interface DirectorOptions {
+  page: Page;
+  pace: Pace;
+  baseUrl: string | undefined;
+  viewport: { width: number; height: number };
+  /** Inspelningens klocka (sekunder). */
+  now: () => number;
+  baseDir: string;
+  /** Anropas när en ny flik tar över (inspelningen ska byta sida). */
+  onPageSwitch?: (page: Page) => Promise<void>;
+}
 
 export interface Pace {
   /** Multiplikator för musrörelsernas längd. */
@@ -59,17 +94,85 @@ export class ActionError extends Error {
   }
 }
 
+/** En kontroll (`expect…`) som inte uppfylldes. */
+export class VerificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VerificationError";
+  }
+}
+
+/** Avgränsare för element i iframes: "iframe#betalning >>> role=button[name=Betala]". */
+export const FRAME_SEPARATOR = " >>> ";
+
 export class Director {
   private cursor: { x: number; y: number };
   private rand = mulberry32(1234567);
+  page: Page;
+  private readonly pace: Pace;
+  private readonly baseUrl: string | undefined;
+  private readonly viewport: { width: number; height: number };
+  private readonly now: () => number;
+  private readonly baseDir: string;
+  private readonly onPageSwitch?: (page: Page) => Promise<void>;
+  private readonly tabStack: Page[] = [];
+  private readonly newPages: Page[] = [];
+  /** Aktuellt steg (1-baserat) – för rapporten. */
+  step = 0;
+  readonly focus: FocusEvent[] = [];
+  readonly checks: CheckResult[] = [];
+  readonly evals: { step: number; code: string }[] = [];
+  /** Värden från typeSecret – maskeras i allt som skrivs ut. */
+  readonly secrets = new Set<string>();
+  /** Verifieringsbrickor som ritas ovanpå videon i efterhand. */
+  readonly badges: { t: number; label: string }[] = [];
 
-  constructor(
-    private readonly page: Page,
-    private readonly pace: Pace,
-    private readonly baseUrl: string | undefined,
-    private readonly viewport: { width: number; height: number },
-  ) {
-    this.cursor = { x: Math.round(viewport.width * 0.62), y: Math.round(viewport.height * 0.58) };
+  constructor(o: DirectorOptions) {
+    this.page = o.page;
+    this.pace = o.pace;
+    this.baseUrl = o.baseUrl;
+    this.viewport = o.viewport;
+    this.now = o.now;
+    this.baseDir = o.baseDir;
+    this.onPageSwitch = o.onPageSwitch;
+    this.cursor = { x: Math.round(o.viewport.width * 0.62), y: Math.round(o.viewport.height * 0.58) };
+    this.watchContext(o.page.context());
+  }
+
+  /** Fångar nya flikar/popup-fönster som öppnas av en handling. */
+  private watchContext(ctx: BrowserContext) {
+    ctx.on("page", (p) => this.newPages.push(p));
+  }
+
+  private markFocus(box: Box | null) {
+    if (box) this.focus.push({ t: this.now(), box: { ...box } });
+  }
+
+  /** Om en handling öppnade en ny flik: följ med dit. */
+  private async followNewTab(): Promise<void> {
+    const p = this.newPages.pop();
+    this.newPages.length = 0;
+    if (!p || p.isClosed()) return;
+    await p.waitForLoadState("load").catch(() => {});
+    this.tabStack.push(this.page);
+    await this.switchTo(p);
+  }
+
+  private async switchTo(p: Page): Promise<void> {
+    this.page = p;
+    await p.bringToFront().catch(() => {});
+    await this.settle();
+    await this.onPageSwitch?.(p);
+    await this.page.mouse.move(this.cursor.x, this.cursor.y).catch(() => {});
+    await this.overlay("setCursor", this.cursor.x, this.cursor.y);
+  }
+
+  async closeTab(): Promise<void> {
+    const prev = this.tabStack.pop();
+    if (!prev) throw new ActionError("closeTab: det finns ingen tidigare flik att gå tillbaka till.");
+    const cur = this.page;
+    await this.switchTo(prev);
+    await cur.close().catch(() => {});
   }
 
   /** Visar pekaren på startpositionen och synkar den riktiga musen dit. */
@@ -132,7 +235,8 @@ export class Director {
       const e = easeInOut(t);
       const px = (1 - e) * (1 - e) * from.x + 2 * (1 - e) * e * cx + e * e * x;
       const py = (1 - e) * (1 - e) * from.y + 2 * (1 - e) * e * cy + e * e * y;
-      await this.page.mouse.move(px, py);
+      // Uppdatera även överlägget direkt – mushändelser över iframes når inte huvudsidan.
+      await Promise.all([this.page.mouse.move(px, py), this.overlay("setCursor", px, py)]);
       this.cursor = { x: px, y: py };
       if (t >= 1) break;
       await sleep(1 / 60);
@@ -142,7 +246,11 @@ export class Director {
   }
 
   private locator(selector: string): Locator {
-    return this.page.locator(selector);
+    const parts = selector.split(FRAME_SEPARATOR);
+    if (parts.length === 1) return this.page.locator(selector);
+    let frame = this.page.locator(parts[0]).contentFrame();
+    for (const p of parts.slice(1, -1)) frame = frame.locator(p).contentFrame();
+    return frame.locator(parts[parts.length - 1]);
   }
 
   private async visible(selector: string, timeout = 15): Promise<Locator> {
@@ -167,33 +275,8 @@ export class Director {
 
   /** Förslag på selektorer för synliga, interaktiva element – hjälper agenten att rätta sitt manus. */
   private async interactiveHints(): Promise<string[]> {
-    return this.page
-      .evaluate(() => {
-        const out: string[] = [];
-        const els = document.querySelectorAll<HTMLElement>(
-          "button, a[href], input, select, textarea, [role=button], [role=link], [role=tab], [role=checkbox], [role=menuitem]",
-        );
-        for (const el of Array.from(els)) {
-          const r = el.getBoundingClientRect();
-          if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden") continue;
-          const tag = el.tagName.toLowerCase();
-          const role =
-            el.getAttribute("role") ??
-            (tag === "a" ? "link" : tag === "select" ? "combobox" : tag === "textarea" ? "textbox" : tag === "input"
-              ? ((el as HTMLInputElement).type === "checkbox" ? "checkbox" : (el as HTMLInputElement).type === "radio" ? "radio" : "textbox")
-              : "button");
-          const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
-          const id = el.id ? `#${el.id}` : "";
-          const ph = (el as HTMLInputElement).placeholder;
-          const parts = [name ? `role=${role}[name="${name}"]` : `role=${role}`];
-          if (id) parts.push(id);
-          if (ph) parts.push(`[placeholder="${ph}"]`);
-          out.push(parts.join("  eller  "));
-          if (out.length >= 20) break;
-        }
-        return out;
-      })
-      .catch(() => []);
+    const items = await collectInteractive(this.page, 25).catch(() => []);
+    return items.map((i) => [i.selector, ...i.alternatives].join("  eller  "));
   }
 
   /** Mjukscrollar elementet till mitten av fönstret om det inte redan syns helt. */
@@ -241,6 +324,7 @@ export class Director {
     const loc = await this.visible(selector);
     await this.scrollIntoView(loc);
     const { x, y, box } = await this.target(loc, selector);
+    this.markFocus(box);
     await this.moveCursor(x, y);
     await sleep(this.pace.dwell);
     await this.overlay("ripple", x, y);
@@ -255,12 +339,35 @@ export class Director {
       throw new ActionError(`Kunde inte klicka på "${selector}": ${(err as Error).message.split("\n")[0]}`);
     }
     await sleep(0.2);
+    await this.waitForAnimations(1.5);
+  }
+
+  /** Väntar tills sidans (ändliga) animationer och övergångar är klara. */
+  async waitForAnimations(maxSeconds = 5): Promise<void> {
+    const deadline = performance.now() + maxSeconds * 1000;
+    while (performance.now() < deadline) {
+      const running = await this.page
+        .evaluate(() =>
+          document.getAnimations().filter((a) => {
+            if (a.playState !== "running") return false;
+            const timing = a.effect?.getComputedTiming();
+            if (!timing || timing.endTime === Infinity || timing.iterations === Infinity) return false; // t.ex. laddsnurror
+            const target = (a.effect as KeyframeEffect | null)?.target as Element | null;
+            const root = target?.getRootNode() as ShadowRoot | Document | undefined;
+            return !(root && "host" in root && root.host?.tagName === "AGENT-VIDEO-OVERLAY");
+          }).length,
+        )
+        .catch(() => 0);
+      if (!running) return;
+      await sleep(0.08);
+    }
   }
 
   async hover(selector: string): Promise<void> {
     const loc = await this.visible(selector);
     await this.scrollIntoView(loc);
     const { x, y, box } = await this.target(loc, selector);
+    this.markFocus(box);
     await this.moveCursor(x, y);
     await loc.hover({ position: { x: x - box.x, y: y - box.y }, timeout: 10_000 });
     await sleep(this.pace.dwell);
@@ -270,7 +377,8 @@ export class Director {
     if (typeof target === "string") {
       const loc = await this.visible(target);
       await this.scrollIntoView(loc);
-      const { x, y } = await this.target(loc, target);
+      const { x, y, box } = await this.target(loc, target);
+      this.markFocus(box);
       await this.moveCursor(x, y);
     } else {
       await this.moveCursor(target.x, target.y);
@@ -315,7 +423,9 @@ export class Director {
   async select(selector: string, option: string): Promise<void> {
     const loc = await this.visible(selector);
     await this.scrollIntoView(loc);
-    const { x, y } = await this.target(loc, selector);
+    const { x, y, box: selBox } = await this.target(loc, selector);
+    // Fokusera även på ytan där den ritade menyn hamnar.
+    this.markFocus({ ...selBox, height: selBox.height + 32 * Math.min(10, 4) + 12 });
     await this.moveCursor(x, y);
     await sleep(this.pace.dwell);
     // Alternativet kan anges med värde eller synlig text.
@@ -396,8 +506,166 @@ export class Director {
     await this.scrollIntoView(loc);
     const box = await loc.boundingBox();
     if (!box) throw new ActionError(`Elementet "${selector}" har ingen position.`);
+    this.markFocus(box);
     await this.overlay("highlight", box, label, seconds * 1000);
     await sleep(seconds);
+  }
+
+  /** Skriver värdet av en miljövariabel (t.ex. lösenord) – värdet loggas aldrig. */
+  async typeSecret(envName: string, into: string): Promise<void> {
+    const value = process.env[envName];
+    if (value === undefined || value === "") throw new ActionError(`Miljövariabeln ${envName} är inte satt.`);
+    this.secrets.add(value);
+    await this.click(into);
+    const loc = this.locator(into);
+    const isPassword = await loc.evaluate((el) => (el as HTMLInputElement).type === "password").catch(() => false);
+    await loc.fill("");
+    if (isPassword) {
+      // Synligt skrivande (prickar) i lugn takt.
+      for (const ch of value) {
+        await this.page.keyboard.type(ch);
+        await sleep(this.pace.typeDelay * (0.6 + this.rand() * 0.6));
+      }
+    } else {
+      // Ett hemligt värde i ett vanligt textfält skulle synas i videon – fyll i direkt.
+      await loc.fill(value);
+    }
+    await sleep(0.25);
+  }
+
+  async upload(selector: string, files: string[], target?: string): Promise<void> {
+    const abs = files.map((f) => path.resolve(this.baseDir, f));
+    const input = this.locator(selector);
+    if ((await input.count()) === 0) throw new ActionError(`Hittade inget filfält för "${selector}".`);
+    const pointAt = target ?? ((await input.isVisible().catch(() => false)) ? selector : undefined);
+    if (pointAt) {
+      const loc = await this.visible(pointAt);
+      await this.scrollIntoView(loc);
+      const { x, y, box } = await this.target(loc, pointAt);
+      this.markFocus(box);
+      await this.moveCursor(x, y);
+      await sleep(this.pace.dwell);
+      await this.overlay("ripple", x, y);
+    }
+    try {
+      await input.setInputFiles(abs);
+    } catch (err) {
+      throw new ActionError(`Kunde inte ladda upp ${files.join(", ")}: ${(err as Error).message.split("\n")[0]}`);
+    }
+    await sleep(0.4);
+    await this.waitForAnimations(2);
+  }
+
+  private async showCheck(box: Box | null, label: string, show: boolean) {
+    if (!show) return;
+    this.markFocus(box);
+    this.badges.push({ t: this.now(), label: this.redact(label) });
+    await this.overlay("verified", box, label, 1600);
+    await sleep(0.9);
+  }
+
+  /** Ersätter hemliga värden med ••• i text som lämnar inspelningen. */
+  redact(text: string): string {
+    let out = text;
+    for (const s of this.secrets) if (s.length >= 3) out = out.split(s).join("•••");
+    return out;
+  }
+
+  private record(description: string, detail?: string) {
+    this.checks.push({ step: this.step, description: this.redact(description), passed: true, t: Number(this.now().toFixed(3)), detail });
+  }
+
+  private fail(description: string, detail: string): never {
+    const d = this.redact(description);
+    const det = this.redact(detail);
+    this.checks.push({ step: this.step, description: d, passed: false, t: Number(this.now().toFixed(3)), detail: det });
+    throw new VerificationError(`Verifiering misslyckades: ${d}. ${det}`);
+  }
+
+  /** Väntar tills `check` ger null (uppfyllt) eller tiden tar slut; returnerar senaste avvikelsen. */
+  private async poll(timeout: number, check: () => Promise<string | null>): Promise<string | null> {
+    const deadline = performance.now() + timeout * 1000;
+    let last: string | null = "okänt";
+    while (performance.now() < deadline) {
+      last = await check().catch((e: Error) => e.message.split("\n")[0]);
+      if (last === null) return null;
+      await sleep(0.15);
+    }
+    return last;
+  }
+
+  async expect(a: Extract<Action, { expect: string }>): Promise<void> {
+    const loc = this.locator(a.expect);
+    const filtered = a.text !== undefined ? loc.filter({ hasText: a.text }) : loc;
+    const visibleItems = async () => {
+      const n = await filtered.count();
+      const out: Locator[] = [];
+      for (let i = 0; i < n; i++) if (await filtered.nth(i).isVisible()) out.push(filtered.nth(i));
+      return out;
+    };
+    const parts: string[] = [];
+    if (a.text !== undefined) parts.push(`innehåller "${a.text}"`);
+    if (a.count !== undefined) parts.push(`antal ${a.count}`);
+    if (a.value !== undefined) parts.push(`värde "${a.value}"`);
+    if (a.checked !== undefined) parts.push(a.checked ? "ikryssad" : "inte ikryssad");
+    const description = `${a.expect}${parts.length ? ` (${parts.join(", ")})` : " syns"}`;
+    const problem = await this.poll(a.timeout ?? 10, async () => {
+      const items = await visibleItems();
+      if (a.count !== undefined) {
+        if (items.length !== a.count) return `Fann ${items.length} synliga element, förväntade ${a.count}.`;
+        if (a.count === 0) return null;
+      } else if (!items.length) {
+        if (a.text !== undefined) {
+          const texts = (await loc.allInnerTexts().catch(() => [] as string[])).map((t) => t.trim().slice(0, 60)).slice(0, 5);
+          return texts.length ? `Inget synligt element innehöll texten. Matchande element har texten: ${texts.map((t) => `"${t}"`).join(", ")}` : "Inget element matchade selektorn.";
+        }
+        return "Inget synligt element matchade selektorn.";
+      }
+      const first = items[0];
+      if (a.value !== undefined) {
+        const v = await first.inputValue();
+        if (v !== a.value) return `Värdet var "${v}".`;
+      }
+      if (a.checked !== undefined) {
+        const c = await first.isChecked();
+        if (c !== a.checked) return `Elementet var ${c ? "ikryssat" : "inte ikryssat"}.`;
+      }
+      return null;
+    });
+    if (problem !== null) this.fail(description, problem);
+    this.record(description);
+    const items = await visibleItems().catch(() => []);
+    let box: Box | null = null;
+    if (items[0]) {
+      await this.scrollIntoView(items[0]).catch(() => {});
+      box = await items[0].boundingBox().catch(() => null);
+    }
+    const auto =
+      a.text !== undefined ? `Syns: ${a.text}` : a.value !== undefined ? `Värde: ${a.value}` : a.count !== undefined ? `${a.count} st` : a.checked !== undefined ? (a.checked ? "Ikryssad" : "Inte ikryssad") : "Syns";
+    await this.showCheck(box, a.label ?? auto, a.show ?? true);
+  }
+
+  async expectNot(a: Extract<Action, { expectNot: string }>): Promise<void> {
+    const loc = this.locator(a.expectNot);
+    const description = `${a.expectNot} syns inte`;
+    const problem = await this.poll(a.timeout ?? 10, async () => {
+      const n = await loc.count();
+      for (let i = 0; i < n; i++) if (await loc.nth(i).isVisible()) return `Elementet syns fortfarande (${n} träffar).`;
+      return null;
+    });
+    if (problem !== null) this.fail(description, problem);
+    this.record(description);
+    await this.showCheck(null, a.label ?? "Borttaget", a.show ?? true);
+  }
+
+  async expectUrl(a: Extract<Action, { expectUrl: string }>): Promise<void> {
+    const description = `URL:en innehåller "${a.expectUrl}"`;
+    const problem = await this.poll(a.timeout ?? 10, async () =>
+      this.page.url().includes(a.expectUrl) ? null : `URL:en var ${this.page.url()}.`,
+    );
+    if (problem !== null) this.fail(description, problem);
+    this.record(description);
+    await this.showCheck(null, a.label ?? `Öppnade ${a.expectUrl}`, a.show ?? true);
   }
 
   /** Visar ett titelkort direkt (används innan inspelningen startar). */
@@ -414,11 +682,23 @@ export class Director {
   }
 
   async perform(action: Action): Promise<void> {
+    await this.performInner(action);
+    if (this.newPages.length && !("closeTab" in action)) await this.followNewTab();
+  }
+
+  private async performInner(action: Action): Promise<void> {
     if ("goto" in action) return this.goto(action.goto);
     if ("click" in action) return this.click(action.click, { button: action.button, double: action.double });
     if ("hover" in action) return this.hover(action.hover);
     if ("moveTo" in action) return this.moveTo(action.moveTo);
     if ("type" in action) return this.type(action.type, action.into, action.clear);
+    if ("typeSecret" in action) return this.typeSecret(action.typeSecret, action.into);
+    if ("upload" in action) return this.upload(action.upload, action.files, action.target);
+    if ("closeTab" in action) return this.closeTab();
+    if ("waitForAnimations" in action) return this.waitForAnimations(5);
+    if ("expect" in action) return this.expect(action);
+    if ("expectNot" in action) return this.expectNot(action);
+    if ("expectUrl" in action) return this.expectUrl(action);
     if ("press" in action) return this.press(action.press);
     if ("select" in action) return this.select(action.select, action.option);
     if ("check" in action) return this.setChecked(action.check, true);
@@ -439,6 +719,8 @@ export class Director {
     }
     if ("card" in action) return this.card(action.card, action.subtitle, action.duration ?? 2.5);
     if ("eval" in action) {
+      // Antecknas i rapporten: eval kan ändra sidan utan att det syns i videon.
+      this.evals.push({ step: this.step, code: action.eval });
       await this.page.evaluate(action.eval);
       return;
     }
@@ -448,5 +730,6 @@ export class Director {
 
 export function describeAction(a: Action): string {
   const [k, v] = Object.entries(a)[0];
+  if (k === "typeSecret") return `typeSecret: $${String(v)}`;
   return `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`;
 }

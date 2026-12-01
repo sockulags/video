@@ -1,4 +1,5 @@
-# Demo: en kort användarguide för demoappen i samma mapp.
+# Demo: en kort användarguide för demoappen i samma mapp – med kontroller
+# (expect) som avbryter inspelningen om appen inte gör det rösten påstår.
 # Kör:  agent-video render examples/demo-app/demo.yaml -o out/demo.mp4
 title: "Uppgifter – så kommer du igång"
 url: index.html          # relativ sökväg = fil bredvid manuset (annars t.ex. http://localhost:5173)
@@ -26,18 +27,26 @@ steps:
 
   - say: "Uppgiften hamnar direkt överst i listan, och räknaren längst ner uppdateras."
     do:
-      - highlight: ".todo-count"
-        label: "Kvar att göra"
-        duration: 2
+      - expect: "#todos li:first-child"
+        text: "Köpa mjölk"
+        label: "Uppgiften ligger överst"
+      - expect: "#left"
+        text: "3"
+        label: "Räknaren visar 3"
 
   - say: "När något är gjort bockar du bara av det."
     do:
       - check: "role=checkbox[name='Boka tandläkare']"
+      - expect: "role=checkbox[name='Boka tandläkare']"
+        checked: true
+        label: "Avbockad"
 
   - say: "Med filtren kan du till exempel visa enbart de uppgifter som är klara."
     do:
       - click: "role=button[name='Klara']"
-      - wait: 0.8
+      - expect: "#todos li"
+        count: 2
+        label: "Bara de två klara visas"
       - click: "role=button[name='Alla']"
 
   - say: "Under Inställningar kan du byta till mörkt tema."
@@ -45,6 +54,9 @@ steps:
       - click: "role=button[name='Inställningar']"
       - select: "#theme"
         option: "Mörkt"
+      - expect: "body.dark"
+        label: "Mörkt tema aktivt"
+        show: true
 
   - say: "Klart! Nu vet du allt du behöver för att komma igång."
     pause: 1.2

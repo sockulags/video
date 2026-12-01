@@ -1,8 +1,8 @@
 // Integrationstest: verifierar att bildens tidslinje stämmer med inspelningsklockan
 // (samma klocka som placerar rösten och undertexterna). Kräver Chromium + ffmpeg.
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,9 +11,12 @@ import { loadScriptFile, render } from "../dist/index.js";
 import { ffmpegPath } from "../dist/util/ffmpeg.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const tempDirs = [];
+after(() => Promise.all(tempDirs.map((d) => rm(d, { recursive: true, force: true }))));
 
 test("färgbyten syns i videon inom en bildruta från sin tidpunkt", { timeout: 120_000 }, async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "av-sync-"));
+  tempDirs.push(dir);
   const scriptFile = path.join(here, "fixtures", "sync.yaml");
   const script = await loadScriptFile(scriptFile);
   const res = await render(script, { out: path.join(dir, "sync.mp4"), baseDir: path.dirname(scriptFile), log: () => {} });

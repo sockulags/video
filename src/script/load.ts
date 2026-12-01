@@ -45,7 +45,7 @@ export function validateScript(data: unknown, origin = "manus"): Script {
 function describeIssue(issue: z.core.$ZodIssue): string {
   const where = formatIssuePath(issue.path);
   if (issue.code === "invalid_union" && where.includes(".do[")) {
-    return `${where}: okänd eller felaktig handling. Giltiga handlingar: goto, click, hover, moveTo, type, press, select, check, uncheck, scroll, highlight, wait, waitFor, waitForUrl, card, eval. Se docs/MANUS.md.`;
+    return `${where}: okänd eller felaktig handling. Giltiga handlingar: goto, click, hover, moveTo, type, typeSecret, press, select, check, uncheck, upload, scroll, highlight, expect, expectNot, expectUrl, wait, waitFor, waitForUrl, waitForAnimations, closeTab, card, eval. Se docs/MANUS.md.`;
   }
   return `${where}: ${issue.message}`;
 }

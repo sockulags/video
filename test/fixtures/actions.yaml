@@ -1,19 +1,50 @@
 url: actions.html
 voice: { provider: none }
+preview: { gif: false }
 steps:
   - caption: "Hovra och klicka i undermeny"
     do:
       - hover: "#m"
       - click: "#link"
       - waitForUrl: "#sida2"
+      - expectUrl: "#sida2"
   - do:
       - click: "#dbl"
         double: true
-      - waitFor: "text=Dubbelklickad!"
+      - expect: "#dbl"
+        text: "Dubbelklickad!"
       - type: "Hej å ä ö"
         into: "#i"
       - press: Enter
-      - eval: "if (document.querySelector('#i').dataset.enter !== '1' || document.querySelector('#i').value !== 'Hej å ä ö') throw new Error('tangentbord fungerade inte')"
+      - expect: "#i"
+        value: "Hej å ä ö"
+      - eval: "if (document.querySelector('#i').dataset.enter !== '1') throw new Error('Enter registrerades inte')"
+      - typeSecret: AGENT_VIDEO_TEST_SECRET
+        into: "#pw"
+      - expect: "#pw"
+        value: "hemligt-123"
+        show: false
+  - caption: "Knapp i iframe"
+    do:
+      - click: "#ram >>> #inne"
+      - expect: "#ram >>> #inne"
+        text: "Klickad i ram"
+  - caption: "Filuppladdning"
+    do:
+      - upload: "#upl"
+        files: [upload.txt]
+        target: "#uplbtn"
+      - expect: "#fname"
+        text: "upload.txt"
+  - caption: "Ny flik och tillbaka"
+    do:
+      - click: "#popup"
+      - expect: "#b2"
+      - click: "#b2"
+      - expect: "#b2"
+        text: "Klickad på sida två"
+      - closeTab: true
+      - expect: "#popup"
   - do:
       - moveTo: "#inner"
       - scroll: { y: 400 }
@@ -21,5 +52,6 @@ steps:
       - scroll: "#far"
       - highlight: "#far"
         duration: 1
-      - eval: "if (document.querySelector('#far').getBoundingClientRect().bottom > innerHeight) throw new Error('scroll till element fungerade inte')"
+      - expectNot: ".sub a"
+        label: "Undermenyn är stängd"
       - click: "#far"

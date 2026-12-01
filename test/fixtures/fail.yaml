@@ -1,0 +1,10 @@
+# En kontroll som MÅSTE misslyckas: demoappen har 3 uppgifter, inte 5.
+url: ../../examples/demo-app/index.html
+voice: { provider: none }
+preview: { gif: false }
+steps:
+  - say: "Listan har fem uppgifter."
+    do:
+      - expect: "#todos li"
+        count: 5
+        timeout: 1

@@ -23,7 +23,7 @@ export class ScreencastRecorder {
   private stoppedAt = 0;
 
   constructor(
-    private readonly page: Page,
+    private page: Page,
     private readonly dir: string,
     private readonly size: { width: number; height: number },
     private readonly quality = 92,
@@ -35,11 +35,28 @@ export class ScreencastRecorder {
   }
 
   async start(): Promise<void> {
-    this.cdp = await this.page.context().newCDPSession(this.page);
-    this.cdp.on("Page.screencastFrame", (ev: { data: string; sessionId: number; metadata: { timestamp?: number } }) => {
+    this.t0 = performance.now() / 1000;
+    this.running = true;
+    await this.attach(this.page);
+  }
+
+  /** Byter till en annan flik utan att tidslinjen börjar om. */
+  async switchPage(page: Page): Promise<void> {
+    const old = this.cdp;
+    this.cdp = undefined;
+    await old?.send("Page.stopScreencast").catch(() => {});
+    await old?.detach().catch(() => {});
+    this.page = page;
+    await this.attach(page);
+  }
+
+  private async attach(page: Page): Promise<void> {
+    const cdp = await page.context().newCDPSession(page);
+    this.cdp = cdp;
+    cdp.on("Page.screencastFrame", (ev: { data: string; sessionId: number; metadata: { timestamp?: number } }) => {
       // Kvittera direkt så att Chromium fortsätter skicka bilder i full takt.
-      this.cdp?.send("Page.screencastFrameAck", { sessionId: ev.sessionId }).catch(() => {});
-      if (!this.running) return;
+      cdp.send("Page.screencastFrameAck", { sessionId: ev.sessionId }).catch(() => {});
+      if (!this.running || this.cdp !== cdp) return;
       const local = this.now();
       let t = local;
       // Chromiums tidsstämpel anger när bilden faktiskt ritades (mer exakt än
@@ -55,9 +72,7 @@ export class ScreencastRecorder {
       this.frames.push({ file, t });
       this.writes.push(writeFile(file, Buffer.from(ev.data, "base64")));
     });
-    this.t0 = performance.now() / 1000;
-    this.running = true;
-    await this.cdp.send("Page.startScreencast", {
+    await cdp.send("Page.startScreencast", {
       format: "jpeg",
       quality: this.quality,
       maxWidth: this.size.width,

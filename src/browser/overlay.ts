@@ -61,6 +61,9 @@ export function overlayInit(cfg: OverlayConfig): void {
       color: #fff; opacity: 0; transition: opacity .5s ease; }
     .card.on { opacity: 1; }
     .layer.card-on .cursor { opacity: 0; }
+    .vbox { position: absolute; border-radius: 8px; box-shadow: 0 0 0 3px #22c55e, 0 0 18px 3px rgba(34,197,94,.45);
+      opacity: 0; transition: opacity .3s ease; }
+    .vbox.on { opacity: 1; }
     .dd { position: absolute; background: #fff; color: #1d2433; border-radius: 8px; padding: 4px;
       box-shadow: 0 10px 30px rgba(0,0,0,.22), 0 0 0 1px rgba(0,0,0,.08); font-size: 15px; opacity: 0;
       transform: translateY(-4px); transition: opacity .15s, transform .15s; overflow: hidden; }
@@ -190,6 +193,34 @@ export function overlayInit(cfg: OverlayConfig): void {
     keysTimer = setTimeout(() => b.classList.remove("on"), ms);
   }
 
+  /** Visar att en kontroll gick igenom: grön ram runt elementet och en bricka uppe till höger. */
+  function verified(rect: { x: number; y: number; width: number; height: number } | null, label: string, ms: number) {
+    mount();
+    if (!layer) return;
+    // En ram runt hela sidan (t.ex. body) säger ingenting – visa då bara brickan.
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const tooBig =
+      rect && (rect.width > W * 0.85 || rect.height > H * 0.85 || rect.width * rect.height > W * H * 0.35 || rect.height < 6 || rect.width < 6);
+    if (rect && !tooBig) {
+      const pad = 5;
+      const v = document.createElement("div");
+      v.className = "vbox";
+      v.style.left = `${rect.x - pad}px`;
+      v.style.top = `${rect.y - pad}px`;
+      v.style.width = `${rect.width + pad * 2}px`;
+      v.style.height = `${rect.height + pad * 2}px`;
+      layer.insertBefore(v, cursor);
+      requestAnimationFrame(() => requestAnimationFrame(() => v.classList.add("on")));
+      setTimeout(() => {
+        v.classList.remove("on");
+        setTimeout(() => v.remove(), 350);
+      }, ms);
+    }
+    // Själva brickan ("✓ …") ritas i efterhand ovanpå videon, så att den syns även när kameran zoomar.
+    void label;
+  }
+
   const DD_ITEM = 32;
   const DD_PAD = 4;
   let dd: HTMLElement | null = null;
@@ -282,5 +313,5 @@ export function overlayInit(cfg: OverlayConfig): void {
     else if (host.nextElementSibling) document.documentElement.appendChild(host);
   }, 250);
 
-  w.__agentVideo = { setCursor, ripple, highlight, keys, card, dropdown, closeDropdown, getCursor: () => pos };
+  w.__agentVideo = { setCursor, ripple, highlight, keys, card, dropdown, closeDropdown, verified, getCursor: () => pos };
 }

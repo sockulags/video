@@ -56,8 +56,20 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
-function captionHtml(lines: string[], vw: number, vh: number, style: CaptionStyle): string {
+export interface Badge {
+  t: number;
+  label: string;
+}
+
+/** Hur länge en verifieringsbricka syns, sekunder. */
+export const BADGE_SECONDS = 2.2;
+
+function captionHtml(lines: string[], vw: number, vh: number, style: CaptionStyle, badges: string[] = []): string {
   const body = lines.map(escapeHtml).join("<br>");
+  const fs = style.fontSize;
+  const badgeHtml = badges.length
+    ? `<div class="checks">${badges.map((b) => `<div class="check"><span class="tick">✓</span><span>${escapeHtml(b)}</span></div>`).join("")}</div>`
+    : "";
   const pos = style.position === "top" ? "top: 4.5%;" : "bottom: 5.5%;";
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     html, body { margin: 0; background: transparent; width: ${vw}px; height: ${vh}px; overflow: hidden; }
@@ -68,12 +80,21 @@ function captionHtml(lines: string[], vw: number, vh: number, style: CaptionStyl
       background: rgba(12, 14, 20, .80); padding: ${Math.round(style.fontSize * 0.36)}px ${Math.round(style.fontSize * 0.8)}px;
       border-radius: ${Math.round(style.fontSize * 0.4)}px; box-shadow: 0 4px 18px rgba(0,0,0,.25);
       text-shadow: 0 1px 2px rgba(0,0,0,.35); }
-  </style></head><body>${lines.length ? `<div class="wrap"><div class="cap">${body}</div></div>` : ""}</body></html>`;
+    .checks { position: absolute; right: 22px; top: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+      font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "Noto Sans", "DejaVu Sans", sans-serif; }
+    .check { display: flex; align-items: center; gap: 10px; background: #fff; color: #14532d; font-size: ${Math.round(fs * 0.66)}px;
+      font-weight: 600; padding: 8px 16px 8px 9px; border-radius: 999px; max-width: 560px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.18), 0 0 0 2px #22c55e; }
+    .tick { width: ${Math.round(fs * 0.95)}px; height: ${Math.round(fs * 0.95)}px; border-radius: 50%; background: #22c55e; color: #fff;
+      display: grid; place-items: center; font-size: ${Math.round(fs * 0.62)}px; flex: none; }
+  </style></head><body>${badgeHtml}${lines.length ? `<div class="wrap"><div class="cap">${body}</div></div>` : ""}</body></html>`;
 }
 
 /**
- * Renderar varje undertext som en genomskinlig PNG i videons upplösning och
- * skriver en ffmpeg concat-lista som visar rätt bild vid rätt tid.
+ * Renderar lagret som ligger ovanpå videon (undertexter + verifieringsbrickor)
+ * som genomskinliga PNG:er i videons upplösning, och en ffmpeg concat-lista som
+ * visar rätt bild vid rätt tid. Lagret läggs på EFTER kameran, så det zoomas
+ * aldrig bort.
  */
 export async function renderCaptionTrack(
   browser: Browser,
@@ -83,32 +104,47 @@ export async function renderCaptionTrack(
   scale: number,
   style: CaptionStyle,
   dir: string,
-): Promise<string> {
+  badges: Badge[] = [],
+  burnCaptions = true,
+): Promise<string | undefined> {
+  const shownCues = burnCaptions ? cues : [];
+  // Alla tidpunkter där något tänds eller släcks.
+  const bounds = new Set<number>([0, duration]);
+  for (const c of shownCues) bounds.add(c.start).add(Math.min(c.end, duration));
+  for (const b of badges) bounds.add(b.t).add(Math.min(b.t + BADGE_SECONDS, duration));
+  const times = [...bounds].filter((t) => t >= 0 && t <= duration).sort((a, b) => a - b);
+  if (!shownCues.length && !badges.length) return undefined;
+
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: scale });
   const page = await ctx.newPage();
-  const render = async (lines: string[], file: string) => {
-    await page.setContent(captionHtml(lines, viewport.width, viewport.height, style));
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    await page.screenshot({ path: file, omitBackground: true, type: "png" });
+  const rendered = new Map<string, string>();
+  const imageFor = async (lines: string[], active: string[]) => {
+    const key = JSON.stringify([lines, active]);
+    let file = rendered.get(key);
+    if (!file) {
+      file = path.join(dir, `ui_${String(rendered.size).padStart(4, "0")}.png`);
+      await page.setContent(captionHtml(lines, viewport.width, viewport.height, style, active));
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.screenshot({ path: file, omitBackground: true, type: "png" });
+      rendered.set(key, file);
+    }
+    return file;
   };
-  const blank = path.join(dir, "cap_blank.png");
-  await render([], blank);
 
   const entries: { file: string; duration: number }[] = [];
-  let t = 0;
-  for (let i = 0; i < cues.length; i++) {
-    const c = cues[i];
-    if (c.start > t + 0.001) {
-      entries.push({ file: blank, duration: c.start - t });
-      t = c.start;
-    }
-    const file = path.join(dir, `cap_${String(i).padStart(4, "0")}.png`);
-    await render(wrapCue(c.text), file);
-    const end = Math.min(c.end, duration);
-    entries.push({ file, duration: Math.max(0.04, end - t) });
-    t = end;
+  for (let i = 0; i < times.length - 1; i++) {
+    const a = times[i];
+    const b = times[i + 1];
+    if (b - a < 0.001) continue;
+    const mid = (a + b) / 2;
+    const cue = shownCues.find((c) => c.start <= mid && mid < c.end);
+    const active = badges.filter((x) => x.t <= mid && mid < x.t + BADGE_SECONDS).map((x) => x.label);
+    const file = await imageFor(cue ? wrapCue(cue.text) : [], active);
+    // Slå ihop med föregående om bilden är densamma.
+    const prev = entries[entries.length - 1];
+    if (prev && prev.file === file) prev.duration += b - a;
+    else entries.push({ file, duration: b - a });
   }
-  if (duration > t) entries.push({ file: blank, duration: duration - t });
   await ctx.close();
 
   const list = path.join(dir, "captions.txt");

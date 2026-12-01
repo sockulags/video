@@ -1,0 +1,8 @@
+# Används av CI på Windows: Windows inbyggda röster (engelska finns alltid installerat).
+url: ../../examples/demo-app/index.html
+voice: { provider: windows, language: en-US }
+preview: { gif: false }
+steps:
+  - say: "This sentence is spoken by the built in Windows voice."
+    do:
+      - expect: "#new-todo"

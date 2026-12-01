@@ -3,11 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { Director, PACES, describeAction, sleep } from "./browser/director.js";
+import { Director, PACES, VerificationError, describeAction, sleep, type CheckResult } from "./browser/director.js";
 import { overlayInit } from "./browser/overlay.js";
 import { ScreencastRecorder } from "./browser/recorder.js";
-import { mix, writeWav, type PlacedClip } from "./render/audio.js";
-import { composeVideo, extractPoster, writeFrameList } from "./render/compose.js";
+import { addMusic, decodeToPcm, mix, writeWav, type PlacedClip } from "./render/audio.js";
+import { cameraFilter, planCamera, type CameraMove } from "./render/camera.js";
+import { composeVideo, extractPoster, makeGif, writeFrameList } from "./render/compose.js";
+import { purgeStale } from "./util/cleanup.js";
 import { finalizeCues, renderCaptionTrack, toSrt, toVtt, type Cue } from "./render/subtitles.js";
 import type { Script, Step } from "./script/schema.js";
 import { Narrator, resolveVoiceOptions, type Narration } from "./tts/index.js";
@@ -34,6 +36,8 @@ export interface StepTiming {
   narrationStart?: number;
   narrationDuration?: number;
   say?: string;
+  /** Vad stegets handlingar var (för granskning). */
+  actions?: string[];
 }
 
 export interface RenderResult {
@@ -41,6 +45,8 @@ export interface RenderResult {
   srt: string;
   vtt: string;
   poster: string;
+  /** GIF-förhandsvisning (om aktiverad). */
+  gif?: string;
   report: string;
   duration: number;
   width: number;
@@ -50,6 +56,11 @@ export interface RenderResult {
   steps: StepTiming[];
   cues: Cue[];
   voice: { provider: string; voice: string };
+  /** Alla kontroller (`expect…`) – alla passerade, annars hade renderingen avbrutits. */
+  checks: CheckResult[];
+  /** `eval` kan ändra sidan osynligt – listas så att en granskare ser dem. */
+  evals: { step: number; code: string }[];
+  camera: CameraMove[];
 }
 
 export class RenderError extends Error {
@@ -57,6 +68,8 @@ export class RenderError extends Error {
     message: string,
     public readonly step?: number,
     public readonly screenshot?: string,
+    /** true när en kontroll (`expect…`) misslyckades – appen beter sig inte som manuset påstår. */
+    public readonly verification = false,
   ) {
     super(message);
     this.name = "RenderError";
@@ -112,6 +125,8 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
     position: script.subtitles?.position ?? "bottom",
   } as const;
 
+  // Städa kvarglömda arbetskataloger från avbrutna körningar.
+  await purgeStale().catch(() => {});
   const out = path.resolve(opts.out);
   const stem = out.replace(/\.mp4$/i, "");
   await mkdir(path.dirname(out), { recursive: true });
@@ -164,7 +179,20 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
         ? pathToFileURL(path.resolve(opts.baseDir ?? ".", script.url)).toString()
         : script.url;
     if (baseUrl) script = { ...script, url: baseUrl };
-    const director = new Director(page, pace, script.url, viewport);
+    let recorder: ScreencastRecorder | undefined;
+    const director = new Director({
+      page,
+      pace,
+      baseUrl: script.url,
+      viewport,
+      now: () => recorder?.now() ?? 0,
+      baseDir: opts.baseDir ?? ".",
+      onPageSwitch: async (p) => {
+        page = p;
+        log("Följer med till ny flik.");
+        await recorder?.switchPage(p);
+      },
+    });
     if (script.url) {
       log(`Öppnar ${script.url}`);
       await director.goto(script.url).catch((err) => {
@@ -177,7 +205,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
     if (firstAction && "card" in firstAction) await director.showCard(firstAction.card, firstAction.subtitle);
 
     // 3. Spela in.
-    const recorder = new ScreencastRecorder(page, framesDir, { width, height });
+    recorder = new ScreencastRecorder(page, framesDir, { width, height });
     await recorder.start();
     await director.init();
     await sleep(0.8);
@@ -191,6 +219,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       const narr = narrations[i];
       const timing = step.timing ?? "with";
       const start = recorder.now();
+      director.step = i + 1;
       log(`Steg ${i + 1}/${script.steps.length}${step.say ? `: ${step.say.slice(0, 70)}${step.say.length > 70 ? "…" : ""}` : ""}`);
 
       let narrStart: number | undefined;
@@ -204,11 +233,12 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
             await director.perform(action);
           } catch (err) {
             const shot = `${stem}.fel-steg${i + 1}.png`;
-            await page!.screenshot({ path: shot }).catch(() => {});
+            await director.page.screenshot({ path: shot }).catch(() => {});
             throw new RenderError(
-              `Steg ${i + 1}, handling "${describeAction(action)}": ${(err as Error).message}`,
+              director.redact(`Steg ${i + 1}, handling "${describeAction(action)}": ${(err as Error).message}`),
               i + 1,
               shot,
+              err instanceof VerificationError,
             );
           }
         }
@@ -244,7 +274,15 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       } else if (step.caption) {
         cues.push(...spreadCaption(step.caption, start + 0.1, Math.max(2.5, end - start - 0.3)));
       }
-      timings.push({ index: i + 1, start, end, narrationStart: narrStart, narrationDuration: narr?.duration, say: step.say });
+      timings.push({
+        index: i + 1,
+        start,
+        end,
+        narrationStart: narrStart,
+        narrationDuration: narr?.duration,
+        say: step.say,
+        actions: step.do?.map(describeAction),
+      });
     }
     await sleep(0.8);
     const { frames, duration } = await recorder.stop();
@@ -253,7 +291,32 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
     // 4. Ljud, undertexter och video.
     const finalCues = finalizeCues(cues).map((c) => ({ ...c, end: Math.min(c.end, duration) }));
     const audioFile = path.join(work, "narration.wav");
-    await writeWav(audioFile, mix(clips.map((c) => ({ ...c, volume: 1 })), duration));
+    let track = mix(clips.map((c) => ({ ...c, volume: 1 })), duration);
+    if (script.music) {
+      const musicFile = path.resolve(opts.baseDir ?? ".", script.music.file);
+      log(`Lägger till musik: ${path.basename(musicFile)}`);
+      const music = await decodeToPcm(musicFile, audioDir, false).catch((err) => {
+        throw new RenderError(`Kunde inte läsa musikfilen ${musicFile}: ${(err as Error).message.split("\n")[0]}`);
+      });
+      const speech = clips.map((c) => ({ start: c.at, end: c.at + c.pcm.duration }));
+      track = addMusic(track, music, speech, { volume: script.music.volume ?? 0.18, duckTo: script.music.duckTo ?? 0.35 });
+    }
+    await writeWav(audioFile, track);
+
+    // Lugn kamera (se camera.ts för reglerna).
+    const cameraMoves =
+      script.camera?.zoom === "off"
+        ? []
+        : planCamera(
+            timings.map((t) => {
+              const st = script.steps[t.index - 1];
+              return { start: t.start, end: t.end, mode: st.camera ?? "auto", hasCard: !!st.do?.some((a) => "card" in a) };
+            }),
+            director.focus,
+            viewport,
+            { maxZoom: script.camera?.maxZoom ?? 1.5 },
+          );
+    if (cameraMoves.length) log(`Kamera: ${cameraMoves.length} mjuka rörelser.`);
 
     const srt = `${stem}.srt`;
     const vtt = `${stem}.vtt`;
@@ -262,9 +325,19 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
 
     const frameList = await writeFrameList(frames, duration, work);
     let captionList: string | undefined;
-    if (subs.burnIn && finalCues.length) {
-      log("Renderar undertexter…");
-      captionList = await renderCaptionTrack(browser, finalCues, duration, viewport, scale, { fontSize: subs.fontSize, position: subs.position }, work);
+    if ((subs.burnIn && finalCues.length) || director.badges.length) {
+      log("Renderar undertexter och verifieringsbrickor…");
+      captionList = await renderCaptionTrack(
+        browser,
+        finalCues,
+        duration,
+        viewport,
+        scale,
+        { fontSize: subs.fontSize, position: subs.position },
+        work,
+        director.badges,
+        subs.burnIn,
+      );
     }
     await context.close();
     context = undefined;
@@ -285,6 +358,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
         duration,
         title: script.title,
         language: voice.language,
+        camera: cameraFilter(cameraMoves, viewport, width, height, fps),
       },
       work,
     );
@@ -292,11 +366,24 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
     const posterStep = timings.find((t) => script.steps[t.index - 1].do?.some((a) => !("card" in a))) ?? timings[0];
     await extractPoster(out, Math.min(duration - 0.1, (posterStep?.start ?? 0) + 1.5), poster);
 
+    let gif: string | undefined;
+    if (script.preview?.gif ?? true) {
+      gif = `${stem}.gif`;
+      log("Skapar GIF-förhandsvisning…");
+      const g = await makeGif(out, gif, {
+        width: script.preview?.width ?? 800,
+        fps: script.preview?.fps ?? 12,
+        maxMB: script.preview?.maxMB ?? 10,
+      });
+      log(`GIF: ${g.width} px, ${g.fps} fps, ${(g.bytes / 1024 / 1024).toFixed(1)} MB.`);
+    }
+
     const result: RenderResult = {
       video: out,
       srt,
       vtt,
       poster,
+      gif,
       report: `${stem}.json`,
       duration: Number(duration.toFixed(3)),
       width,
@@ -312,7 +399,17 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       })),
       cues: finalCues.map((c) => ({ start: +c.start.toFixed(3), end: +c.end.toFixed(3), text: c.text })),
       voice: { provider: voice.provider, voice: voice.voice },
+      checks: director.checks,
+      evals: director.evals,
+      camera: cameraMoves.map((m) => ({
+        start: +m.start.toFixed(3),
+        end: +m.end.toFixed(3),
+        to: { x: Math.round(m.to.x), y: Math.round(m.to.y), w: Math.round(m.to.w), h: Math.round(m.to.h) },
+      })),
     };
+    // Maskera hemliga värden (typeSecret) överallt i rapporten.
+    const safe = JSON.parse(director.redact(JSON.stringify(result))) as RenderResult;
+    Object.assign(result, safe);
     await writeFile(result.report, JSON.stringify(result, null, 2), "utf8");
     log(`Klart: ${out}`);
     return result;

@@ -96,3 +96,51 @@ test("förkortningar skrivs ut i talet (men inte i undertexten)", () => {
   assert.equal(toSpokenText("Det kostar 99 kr. Ett krav."), "Det kostar 99 kronor. Ett krav.");
   assert.equal(toSpokenText("t.ex.", "en-US"), "t.ex.");
 });
+
+test("bakgrundsmusik sänks under tal och går upp igen efteråt", async () => {
+  const { addMusic, SAMPLE_RATE: SR } = await import("../dist/render/audio.js");
+  const voice = new Int16Array(SR * 6);
+  const music = { samples: new Int16Array(SR).fill(10000), duration: 1 };
+  const out = addMusic(voice, music, [{ start: 2, end: 3 }], { volume: 0.5, duckTo: 0.2 });
+  const at = (t) => out[Math.round(t * SR)];
+  assert.equal(at(1.5), 5000); // full musikvolym
+  assert.equal(at(2.5), 1000); // sänkt under tal (0.5 * 0.2)
+  assert.equal(at(3.5), 5000); // tillbaka 0.35 s efter talet
+  assert.ok(at(0.1) < 1000); // intoning
+});
+
+test("kameran: närliggande steg blir en scen, inga små justeringar", async () => {
+  const { planCamera } = await import("../dist/render/camera.js");
+  const vp = { width: 1280, height: 720 };
+  const box = (x, y) => ({ x, y, width: 120, height: 40 });
+  const steps = [0, 4, 8, 12].map((s) => ({ start: s, end: s + 4, mode: "auto", hasCard: false }));
+  const focus = [
+    { t: 0.5, box: box(300, 200) },
+    { t: 4.5, box: box(420, 260) },
+    { t: 8.5, box: box(350, 320) },
+    { t: 12.5, box: box(330, 240) },
+  ];
+  const moves = planCamera(steps, focus, vp);
+  assert.equal(moves.length, 1, JSON.stringify(moves));
+  assert.ok(vp.width / moves[0].to.w <= 1.5 + 1e-9);
+});
+
+test("kameran: titelkort ger helbild, stort område ger ingen zoom, för korta scener hoppas över", async () => {
+  const { planCamera } = await import("../dist/render/camera.js");
+  const vp = { width: 1280, height: 720 };
+  // Hela bredden -> ingen zoom alls.
+  assert.equal(planCamera([{ start: 0, end: 5, mode: "auto", hasCard: false }], [{ t: 1, box: { x: 0, y: 0, width: 1200, height: 600 } }], vp).length, 0);
+  // Kort scen (1 s) -> ingen rörelse.
+  assert.equal(planCamera([{ start: 0, end: 1, mode: "auto", hasCard: false }], [{ t: 0.2, box: { x: 100, y: 100, width: 50, height: 20 } }], vp).length, 0);
+  // Zoom in, sedan titelkort -> ut till helbild.
+  const moves = planCamera(
+    [
+      { start: 0, end: 6, mode: "auto", hasCard: false },
+      { start: 6, end: 10, mode: "auto", hasCard: true },
+    ],
+    [{ t: 1, box: { x: 100, y: 100, width: 50, height: 20 } }],
+    vp,
+  );
+  assert.equal(moves.length, 2);
+  assert.deepEqual(moves[1].to, { x: 0, y: 0, w: 1280, h: 720 });
+});

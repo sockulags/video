@@ -6,6 +6,9 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { render, RenderError } from "./render.js";
+import { inspect } from "./inspect.js";
+import { explore } from "./explore.js";
+import { cleanAll, cleanVideo } from "./util/cleanup.js";
 import { loadScriptFile, ScriptError } from "./script/load.js";
 import { scriptJsonSchema } from "./script/schema.js";
 import { AZURE_SWEDISH_VOICES, azureEndpoint } from "./tts/azure.js";
@@ -27,6 +30,11 @@ const HELP = `agent-video – narrerade demovideor av webbappar, gjorda för AI-
 Användning:
   agent-video render <manus.yaml> [-o video.mp4] [--json] [--preview] [--headed] [--keep-temp] [--quiet]
   agent-video validate <manus.yaml> [--json]
+  agent-video explore <url|manus.yaml> [--json]  Lista klickbara element + selektorer (innan du skriver manus)
+  agent-video inspect <video.mp4> [--detail] [--json]  Bilder per steg ur videon – granska dem!
+  agent-video clean <video.mp4> [--outputs]       Ta bort granskningsbilder/felbilder (+ videofilerna)
+  agent-video clean --all [--tts-cache]           Ta bort alla tillfälliga filer
+  agent-video login <url> [-o auth.json]          Logga in manuellt och spara sessionen (browser.storageState)
   agent-video init [manus.yaml]           Skriv ett exempelmanus att utgå från
   agent-video setup [--voice <id>]        Installera röst (Piper) och webbläsare – en gång
   agent-video doctor [--json]             Kontrollera att allt är installerat
@@ -46,7 +54,8 @@ Flaggor:
 
 Utdata från render: video.mp4 + .srt + .vtt + .jpg (omslagsbild) + .json (tidslinje).
 Dokumentation av manusformatet: docs/MANUS.md
-Avslutningskoder: 0 ok · 1 fel i manus/användning · 2 fel under inspelning · 3 installation saknas`;
+Avslutningskoder: 0 ok · 1 fel i manus/användning · 2 fel under inspelning · 3 installation saknas
+                  4 en kontroll (expect…) misslyckades – appen gör inte det manuset påstår`;
 
 const EXAMPLE = `# Exempelmanus för agent-video. Se docs/MANUS.md för alla handlingar.
 title: "Ny funktion: Filtrera uppgifter"
@@ -109,14 +118,102 @@ async function cmdRender(file: string | undefined, values: Record<string, unknow
     if (json) process.stdout.write(JSON.stringify({ ok: true, ...result }) + "\n");
     else {
       process.stdout.write(
-        `\nVideo:        ${result.video}\nUndertexter:  ${result.srt}\nOmslagsbild:  ${result.poster}\nTidslinje:    ${result.report}\nLängd:        ${result.duration.toFixed(1)} s, ${result.width}x${result.height} @ ${result.fps} fps\n`,
+        `\nVideo:        ${result.video}\n` +
+          (result.gif ? `GIF:          ${result.gif}\n` : "") +
+          `Undertexter:  ${result.srt}\nOmslagsbild:  ${result.poster}\nTidslinje:    ${result.report}\n` +
+          `Längd:        ${result.duration.toFixed(1)} s, ${result.width}x${result.height} @ ${result.fps} fps\n` +
+          `Kontroller:   ${result.checks.length} st, alla godkända\n` +
+          (result.evals.length ? `OBS:          ${result.evals.length} eval-handling(ar) ändrade sidan osynligt (se rapporten)\n` : "") +
+          `\nGranska:      agent-video inspect "${result.video}"\n`,
       );
     }
   } catch (err) {
     if (err instanceof TtsSetupError) fail(3, err.message, json);
-    if (err instanceof RenderError) fail(2, err.message, json, { step: err.step, screenshot: err.screenshot });
+    if (err instanceof RenderError)
+      fail(err.verification ? 4 : 2, err.message, json, { step: err.step, screenshot: err.screenshot, verification: err.verification });
     fail(2, (err as Error).stack ?? String(err), json);
   }
+}
+
+async function cmdInspect(file: string | undefined, values: Record<string, unknown>) {
+  const json = !!values.json;
+  if (!file) fail(1, "Ange videon: agent-video inspect video.mp4", json);
+  let r;
+  try {
+    r = await inspect(file, { detail: !!values.detail });
+  } catch (err) {
+    fail(1, (err as Error).message, json);
+  }
+  if (json) {
+    process.stdout.write(JSON.stringify({ ok: true, ...r }) + "\n");
+    return;
+  }
+  const lines = [
+    `Granskningsbilder i ${r.dir}`,
+    `Översikt: ${r.overview}`,
+    "",
+    "Titta på varje bild och kontrollera att den visar det repliken påstår:",
+  ];
+  for (const s of r.steps) {
+    lines.push("", `Steg ${s.index}${s.say ? `: "${s.say}"` : ""}`);
+    if (s.actions?.length) lines.push(`  Handlingar: ${s.actions.join(" · ")}`);
+    for (const c of s.checks) lines.push(`  ${c}`);
+    for (const i of s.images) lines.push(`  Bild (${i.label}, ${i.at} s): ${i.file}`);
+  }
+  if (r.evals.length) lines.push("", `OBS: eval användes i steg ${r.evals.map((e) => e.step).join(", ")} – ändrar sidan osynligt.`);
+  lines.push("", `När du är klar: ${r.cleanup}`);
+  process.stdout.write(lines.join("\n") + "\n");
+}
+
+async function cmdExplore(target: string | undefined, json: boolean) {
+  if (!target) fail(1, "Ange en URL eller ett manus: agent-video explore http://localhost:5173", json);
+  let r;
+  try {
+    r = await explore(target, log);
+  } catch (err) {
+    fail(2, (err as Error).message, json);
+  }
+  if (json) {
+    process.stdout.write(JSON.stringify({ ok: true, ...r }) + "\n");
+    return;
+  }
+  const lines = [`${r.title} – ${r.url}`, `Skärmbild: ${r.screenshot}`, ""];
+  if (r.headings.length) lines.push("Rubriker:", ...r.headings.map((h) => `  ${h}`), "");
+  lines.push(`Interaktiva element (${r.elements.length}):`);
+  for (const e of r.elements) lines.push(`  ${e.selector}${e.alternatives.length ? `   (även: ${e.alternatives.join(", ")})` : ""}`);
+  lines.push("", `Städa skärmbilden: ${r.cleanup}`);
+  process.stdout.write(lines.join("\n") + "\n");
+}
+
+async function cmdClean(target: string | undefined, values: Record<string, unknown>) {
+  const json = !!values.json;
+  let removed: string[];
+  if (values.all) removed = (await cleanAll({ ttsCache: !!values["tts-cache"] })).removed;
+  else if (target) removed = (await cleanVideo(target, { outputs: !!values.outputs })).removed;
+  else fail(1, "Ange en video (agent-video clean video.mp4) eller --all.", json);
+  if (json) process.stdout.write(JSON.stringify({ ok: true, removed }) + "\n");
+  else process.stdout.write(removed.length ? `Tog bort:\n${removed.map((r) => `  ${r}`).join("\n")}\n` : "Inget att ta bort.\n");
+}
+
+async function cmdLogin(url: string | undefined, values: Record<string, unknown>) {
+  if (!url) fail(1, "Ange inloggningssidans URL: agent-video login http://localhost:5173/login -o auth.json", false);
+  const out = path.resolve((values.out as string) ?? "auth.json");
+  const browser = await chromium.launch({ headless: false }).catch(() => chromium.launch({ headless: false, channel: "msedge" }));
+  const ctx = await browser.newContext({ viewport: null });
+  const page = await ctx.newPage();
+  await page.goto(url);
+  process.stderr.write("Logga in i webbläsarfönstret och STÄNG sedan fönstret för att spara sessionen.\n");
+  await new Promise<void>((resolve) => {
+    page.on("close", () => resolve());
+    browser.on("disconnected", () => resolve());
+  });
+  try {
+    await ctx.storageState({ path: out });
+  } catch {
+    fail(2, "Webbläsaren stängdes innan sessionen kunde sparas – stäng fliken, inte hela programmet.", false);
+  }
+  await browser.close().catch(() => {});
+  process.stdout.write(`Sparade sessionen i ${out}\nAnvänd i manuset:  browser: { storageState: ${path.basename(out)} }\nOBS: filen innehåller inloggningsuppgifter – checka inte in den.\n`);
 }
 
 async function cmdValidate(file: string | undefined, json: boolean) {
@@ -266,6 +363,10 @@ export async function main(argv = process.argv.slice(2)) {
       json: { type: "boolean" },
       headed: { type: "boolean" },
       preview: { type: "boolean" },
+      detail: { type: "boolean" },
+      all: { type: "boolean" },
+      outputs: { type: "boolean" },
+      "tts-cache": { type: "boolean" },
       "keep-temp": { type: "boolean" },
       quiet: { type: "boolean", short: "q" },
       voice: { type: "string" },
@@ -292,6 +393,14 @@ export async function main(argv = process.argv.slice(2)) {
       return cmdRender(arg, values);
     case "validate":
       return cmdValidate(arg, !!values.json);
+    case "inspect":
+      return cmdInspect(arg, values);
+    case "explore":
+      return cmdExplore(arg, !!values.json);
+    case "clean":
+      return cmdClean(arg, values);
+    case "login":
+      return cmdLogin(arg, values);
     case "init": {
       const file = path.resolve(arg ?? "manus.yaml");
       if (existsSync(file) && !values.force) fail(1, `${file} finns redan (använd --force för att skriva över).`, false);

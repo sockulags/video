@@ -72,6 +72,54 @@ export const ActionSchema = z.union([
       label: z.string().optional().describe("Kort etikett som visas vid markeringen."),
     })
     .strict(),
+  z
+    .object({
+      typeSecret: z
+        .string()
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+        .describe("Namnet på en miljövariabel vars värde skrivs (t.ex. ett lösenord). Värdet hamnar aldrig i manus, loggar eller rapport."),
+      into: selector,
+    })
+    .strict(),
+  z
+    .object({
+      upload: selector.describe('Filfältet (input[type=file]), t.ex. "input[type=file]".'),
+      files: z.array(z.string()).min(1).describe("Filer att ladda upp, relativt manuset."),
+      target: selector.optional().describe("Synligt element att peka på (t.ex. en uppladdningsknapp) om filfältet är dolt."),
+    })
+    .strict(),
+  z.object({ closeTab: z.literal(true).describe("Stäng aktuell flik och gå tillbaka till föregående.") }).strict(),
+  z
+    .object({ waitForAnimations: z.literal(true).describe("Vänta tills sidans animationer är klara (max 5 s).") })
+    .strict(),
+  z
+    .object({
+      expect: selector.describe("KONTROLL: elementet måste synas. Misslyckas den avbryts inspelningen (kod 4)."),
+      text: z.string().optional().describe("…och innehålla denna text."),
+      count: z.number().int().nonnegative().optional().describe("…och exakt så här många synliga element ska matcha."),
+      value: z.string().optional().describe("…och fältets värde ska vara exakt detta."),
+      checked: z.boolean().optional().describe("…och vara ikryssad (true) eller inte (false)."),
+      label: z.string().optional().describe("Text i verifieringsbrickan i videon (standard: genereras)."),
+      show: z.boolean().optional().describe("Visa verifieringen i videon (standard true)."),
+      timeout: z.number().positive().optional().describe("Sekunder att vänta på att villkoret uppfylls (standard 10)."),
+    })
+    .strict(),
+  z
+    .object({
+      expectNot: selector.describe("KONTROLL: inget synligt element får matcha (t.ex. ett borttaget objekt eller ett felmeddelande)."),
+      label: z.string().optional(),
+      show: z.boolean().optional(),
+      timeout: z.number().positive().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      expectUrl: z.string().describe("KONTROLL: URL:en måste innehålla denna text."),
+      label: z.string().optional(),
+      show: z.boolean().optional(),
+      timeout: z.number().positive().optional(),
+    })
+    .strict(),
   z.object({ wait: z.number().nonnegative().describe("Vänta så här många sekunder.") }).strict(),
   z
     .object({
@@ -121,6 +169,10 @@ export const StepSchema = z
         '"with" (standard): tal och handlingar startar samtidigt. "before": handlingarna görs först, sedan berättas resultatet. "after": berätta först, gör sedan.',
       ),
     pause: z.number().nonnegative().optional().describe("Extra paus i sekunder efter steget."),
+    camera: z
+      .enum(["auto", "wide"])
+      .optional()
+      .describe('"auto" (standard): zooma in på det som händer om det är litet. "wide": visa hela fönstret i detta steg.'),
   })
   .strict()
   .refine((s) => s.say !== undefined || (s.do !== undefined && s.do.length > 0) || s.caption !== undefined, {
@@ -174,6 +226,30 @@ export const ScriptSchema = z
         embed: z.boolean().optional().describe("Lägg även undertexterna som valbart spår i mp4 (standard true)."),
         fontSize: z.number().positive().optional().describe("Textstorlek i CSS-pixlar relativt viewporten (standard 26)."),
         position: z.enum(["bottom", "top"]).optional(),
+      })
+      .strict()
+      .optional(),
+    camera: z
+      .object({
+        zoom: z.enum(["auto", "off"]).optional().describe('"auto" (standard): kameran zoomar mjukt in på det som händer. "off": alltid helbild.'),
+        maxZoom: z.number().min(1).max(3).optional().describe("Största förstoring (standard 1.6)."),
+      })
+      .strict()
+      .optional(),
+    music: z
+      .object({
+        file: z.string().describe("Ljudfil (mp3/wav/m4a) relativt manuset. Loopas och sänks automatiskt när rösten pratar."),
+        volume: z.number().min(0).max(1).optional().describe("Volym när ingen pratar (standard 0.18)."),
+        duckTo: z.number().min(0).max(1).optional().describe("Volym under tal, relativt `volume` (standard 0.35)."),
+      })
+      .strict()
+      .optional(),
+    preview: z
+      .object({
+        gif: z.boolean().optional().describe("Skapa en GIF-förhandsvisning (standard true)."),
+        width: z.number().int().min(240).max(1920).optional().describe("GIF-bredd i pixlar (standard 800)."),
+        fps: z.number().int().min(4).max(30).optional().describe("GIF-bildfrekvens (standard 12)."),
+        maxMB: z.number().positive().optional().describe("Största GIF-storlek; krymps automatiskt (standard 10)."),
       })
       .strict()
       .optional(),

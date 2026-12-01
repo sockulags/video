@@ -4,3 +4,7 @@ export { ScriptSchema, scriptJsonSchema, type Script, type Step, type Action } f
 export { Narrator, resolveVoiceOptions } from "./tts/index.js";
 export { setupPiper, piperStatus, DEFAULT_PIPER_VOICE } from "./tts/piper.js";
 export type { Cue } from "./render/subtitles.js";
+export { inspect, type InspectResult } from "./inspect.js";
+export { explore, collectInteractive, type ExploreResult } from "./explore.js";
+export { cleanVideo, cleanAll, purgeStale } from "./util/cleanup.js";
+export { planCamera } from "./render/camera.js";

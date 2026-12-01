@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, rename } from "node:fs/promises";
+import { copyFile, mkdir, rename, utimes } from "node:fs/promises";
 import path from "node:path";
 import { decodeToPcm, SAMPLE_RATE, type Pcm } from "../render/audio.js";
 import { ttsCacheDir } from "../util/paths.js";
@@ -98,6 +98,10 @@ export class Narrator {
       const staging = `${cached}.${process.pid}.tmp`;
       await copyFile(tmp, staging);
       await rename(staging, cached);
+    } else {
+      // Markera som använd – cachen rensar klipp som inte använts på länge.
+      const now = new Date();
+      await utimes(cached, now, now).catch(() => {});
     }
     return decodeToPcm(cached, this.tmpDir);
   }
