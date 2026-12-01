@@ -1,0 +1,320 @@
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { render, RenderError } from "./render.js";
+import { loadScriptFile, ScriptError } from "./script/load.js";
+import { scriptJsonSchema } from "./script/schema.js";
+import { AZURE_SWEDISH_VOICES, azureEndpoint } from "./tts/azure.js";
+import { Narrator, resolveVoiceOptions } from "./tts/index.js";
+import { DEFAULT_PIPER_VOICE, PIPER_SWEDISH_VOICES, piperStatus, setupPiper } from "./tts/piper.js";
+import { listWindowsVoices } from "./tts/windows.js";
+import { TtsSetupError } from "./tts/types.js";
+import { mix, writeWav } from "./render/audio.js";
+import { ffmpeg, ffmpegPath } from "./util/ffmpeg.js";
+import { log, setQuiet } from "./util/log.js";
+import { dataDir } from "./util/paths.js";
+import { run } from "./util/proc.js";
+
+const require = createRequire(import.meta.url);
+const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const HELP = `agent-video – narrerade demovideor av webbappar, gjorda för AI-agenter.
+
+Användning:
+  agent-video render <manus.yaml> [-o video.mp4] [--json] [--preview] [--headed] [--keep-temp] [--quiet]
+  agent-video validate <manus.yaml> [--json]
+  agent-video init [manus.yaml]           Skriv ett exempelmanus att utgå från
+  agent-video setup [--voice <id>]        Installera röst (Piper) och webbläsare – en gång
+  agent-video doctor [--json]             Kontrollera att allt är installerat
+  agent-video voices [--provider <p>]     Lista röster
+  agent-video say "<text>" [-o fil.wav]   Provlyssna rösten
+  agent-video schema                      Skriv manusets JSON Schema
+
+Flaggor:
+  -o, --out        Utdatafil (standard: manusets namn med .mp4)
+      --json       Skriv resultatet som JSON på stdout (loggar går till stderr)
+      --preview    Snabb provkörning: ingen röst, 720p – för att testa selektorer och flöde
+      --headed     Visa webbläsarfönstret under inspelningen
+      --keep-temp  Spara arbetskatalogen (bildrutor, ljud) för felsökning
+      --quiet      Inga loggar
+      --voice      Röst-id (setup/say), t.ex. ${DEFAULT_PIPER_VOICE}
+      --provider   piper | azure | windows | none
+
+Utdata från render: video.mp4 + .srt + .vtt + .jpg (omslagsbild) + .json (tidslinje).
+Dokumentation av manusformatet: docs/MANUS.md
+Avslutningskoder: 0 ok · 1 fel i manus/användning · 2 fel under inspelning · 3 installation saknas`;
+
+const EXAMPLE = `# Exempelmanus för agent-video. Se docs/MANUS.md för alla handlingar.
+title: "Ny funktion: Filtrera uppgifter"
+url: http://localhost:5173
+pace: normal            # slow | normal | fast
+voice:
+  provider: piper       # piper (lokal, gratis) | azure | windows | none
+  voice: ${DEFAULT_PIPER_VOICE}
+steps:
+  - do:
+      - card: "Filtrera uppgifter"
+        subtitle: "Ny funktion i version 2.3"
+    say: "I den här videon visar vi hur du filtrerar dina uppgifter."
+
+  - say: "Vi börjar med att lägga till en ny uppgift."
+    do:
+      - type: "Köpa mjölk"
+        into: "#new-todo"
+      - press: Enter
+
+  - say: "Klicka sedan på Klara för att bara se färdiga uppgifter."
+    do:
+      - click: "text=Klara"
+
+  - say: "Räknaren visar hur många uppgifter som är kvar."
+    do:
+      - highlight: ".todo-count"
+        label: "Kvar att göra"
+`;
+
+function fail(code: number, message: string, json: boolean, extra: Record<string, unknown> = {}): never {
+  if (json) process.stdout.write(JSON.stringify({ ok: false, error: message, ...extra }) + "\n");
+  else process.stderr.write(`\nFel: ${message}\n`);
+  process.exit(code);
+}
+
+async function cmdRender(file: string | undefined, values: Record<string, unknown>) {
+  const json = !!values.json;
+  if (!file) fail(1, "Ange en manusfil: agent-video render manus.yaml", json);
+  let script;
+  try {
+    script = await loadScriptFile(file);
+  } catch (err) {
+    fail(1, (err as Error).message, json);
+  }
+  if (values.preview) {
+    // Snabb provkörning: ingen röst (uppskattade tider), lägre upplösning.
+    script = { ...script, voice: { ...script.voice, provider: "none" as const }, scale: 1 };
+  } else if (values.provider) {
+    script = { ...script, voice: { ...script.voice, provider: values.provider as "piper" } };
+  }
+  const out = (values.out as string | undefined) ?? path.join(path.dirname(file), path.basename(file).replace(/\.(ya?ml|json)$/i, "") + ".mp4");
+  try {
+    const result = await render(script, {
+      out,
+      headed: !!values.headed,
+      keepTemp: !!values["keep-temp"],
+      baseDir: path.dirname(path.resolve(file)),
+    });
+    if (json) process.stdout.write(JSON.stringify({ ok: true, ...result }) + "\n");
+    else {
+      process.stdout.write(
+        `\nVideo:        ${result.video}\nUndertexter:  ${result.srt}\nOmslagsbild:  ${result.poster}\nTidslinje:    ${result.report}\nLängd:        ${result.duration.toFixed(1)} s, ${result.width}x${result.height} @ ${result.fps} fps\n`,
+      );
+    }
+  } catch (err) {
+    if (err instanceof TtsSetupError) fail(3, err.message, json);
+    if (err instanceof RenderError) fail(2, err.message, json, { step: err.step, screenshot: err.screenshot });
+    fail(2, (err as Error).stack ?? String(err), json);
+  }
+}
+
+async function cmdValidate(file: string | undefined, json: boolean) {
+  if (!file) fail(1, "Ange en manusfil.", json);
+  try {
+    const s = await loadScriptFile(file);
+    const words = s.steps.reduce((n, st) => n + (st.say?.split(/\s+/).filter(Boolean).length ?? 0), 0);
+    const est = s.steps.reduce((t, st) => t + (st.say ? Math.max(1, st.say.length / 14) : 1.5) + 0.8, 1.6);
+    const msg = { ok: true, steps: s.steps.length, words, estimatedSeconds: Math.round(est) };
+    if (json) process.stdout.write(JSON.stringify(msg) + "\n");
+    else process.stdout.write(`Manuset är giltigt: ${msg.steps} steg, ${words} ord, ca ${msg.estimatedSeconds} s.\n`);
+  } catch (err) {
+    if (err instanceof ScriptError) fail(1, err.message, json, { issues: err.issues });
+    throw err;
+  }
+}
+
+async function browserStatus(): Promise<{ chromium: boolean; path: string | null }> {
+  try {
+    const p = chromium.executablePath();
+    return { chromium: existsSync(p), path: p };
+  } catch {
+    return { chromium: false, path: null };
+  }
+}
+
+async function cmdDoctor(json: boolean, voice: string) {
+  let ffmpegVersion: string | null = null;
+  try {
+    const r = await run(ffmpegPath(), ["-version"]);
+    ffmpegVersion = r.stdout.split("\n")[0];
+  } catch {
+    ffmpegVersion = null;
+  }
+  const browser = await browserStatus();
+  const piper = piperStatus(voice);
+  const report = {
+    ok: !!ffmpegVersion && (browser.chromium || process.platform === "win32") && piper.pythonReady && piper.modelReady,
+    platform: `${process.platform} ${process.arch}`,
+    node: process.version,
+    dataDir: dataDir(),
+    ffmpeg: { ok: !!ffmpegVersion, path: ffmpegPath(), version: ffmpegVersion },
+    browser: {
+      ok: browser.chromium,
+      chromium: browser.path,
+      note: browser.chromium ? undefined : process.platform === "win32" ? "Faller tillbaka på Microsoft Edge." : "Kör `agent-video setup`.",
+    },
+    tts: {
+      piper: { ok: piper.pythonReady && piper.modelReady, python: piper.python, voice, model: piper.model, modelReady: piper.modelReady },
+      azure: { ok: !!process.env.AZURE_SPEECH_KEY && !!azureEndpoint(), configured: !!process.env.AZURE_SPEECH_KEY },
+      windows: { ok: process.platform === "win32" },
+    },
+  };
+  if (json) process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  else {
+    const mark = (b: boolean) => (b ? "[OK]    " : "[SAKNAS]");
+    process.stdout.write(
+      [
+        `Plattform:   ${report.platform}, Node ${report.node}`,
+        `Datakatalog: ${report.dataDir}`,
+        `${mark(report.ffmpeg.ok)} ffmpeg   ${report.ffmpeg.version ?? ""}`,
+        `${mark(report.browser.ok)} Chromium ${report.browser.note ?? ""}`,
+        `${mark(report.tts.piper.ok)} Piper    röst ${voice}${report.tts.piper.ok ? "" : " – kör `agent-video setup`"}`,
+        `${mark(report.tts.azure.ok)} Azure    (valfritt, kräver AZURE_SPEECH_KEY + AZURE_SPEECH_REGION)`,
+        `${mark(report.tts.windows.ok)} Windows-röster (valfritt, endast Windows)`,
+      ].join("\n") + "\n",
+    );
+  }
+}
+
+async function cmdSetup(voice: string, skipBrowser: boolean) {
+  const browser = await browserStatus();
+  if (!skipBrowser && !browser.chromium) {
+    log("Installerar Chromium för Playwright…");
+    const cli = require.resolve("playwright/cli.js");
+    await run(process.execPath, [cli, "install", "chromium"]).catch((err) => {
+      if (process.platform === "win32") log(`Kunde inte installera Chromium (${(err as Error).message.split("\n")[0]}). Microsoft Edge används istället.`);
+      else throw err;
+    });
+  }
+  await setupPiper(voice, log);
+  log("Testar rösten…");
+  const narrator = new Narrator(resolveVoiceOptions({ provider: "piper", voice }), await tmp(), log);
+  const n = await narrator.narrate("Hej! Rösten fungerar.");
+  await narrator.close();
+  log(`Klart. Testrepliken blev ${n.duration.toFixed(1)} s lång. Kör \`agent-video doctor\` för status.`);
+}
+
+async function tmp(): Promise<string> {
+  const d = path.join(dataDir(), "tmp");
+  await mkdir(d, { recursive: true });
+  return d;
+}
+
+async function cmdVoices(provider: string | undefined, json: boolean) {
+  const all: Record<string, unknown> = {};
+  if (!provider || provider === "piper")
+    all.piper = PIPER_SWEDISH_VOICES.map((v) => ({ ...v, installed: piperStatus(v.id).modelReady }));
+  if (!provider || provider === "azure") all.azure = AZURE_SWEDISH_VOICES;
+  if (!provider || provider === "windows") all.windows = await listWindowsVoices();
+  if (json) process.stdout.write(JSON.stringify(all, null, 2) + "\n");
+  else
+    for (const [p, list] of Object.entries(all)) {
+      process.stdout.write(`${p}:\n`);
+      for (const v of list as { id: string; language: string; description?: string; installed?: boolean }[])
+        process.stdout.write(`  ${v.id.padEnd(26)} ${v.language.padEnd(7)} ${v.description ?? ""}${v.installed ? " (installerad)" : ""}\n`);
+      if (!(list as unknown[]).length) process.stdout.write("  (inga)\n");
+    }
+}
+
+async function cmdSay(text: string | undefined, values: Record<string, unknown>) {
+  if (!text) fail(1, 'Ange text: agent-video say "Hej världen" -o hej.wav', false);
+  const opts = resolveVoiceOptions({
+    provider: values.provider as never,
+    voice: values.voice as string | undefined,
+    speed: values.speed ? Number(values.speed) : undefined,
+  });
+  const narrator = new Narrator(opts, await tmp(), log);
+  try {
+    const n = await narrator.narrate(text);
+    const out = path.resolve((values.out as string) ?? "say.wav");
+    const samples = mix(
+      n.cues.map((c) => ({ pcm: c.pcm, at: c.offset })),
+      n.duration + 0.2,
+    );
+    if (/\.wav$/i.test(out)) await writeWav(out, samples);
+    else {
+      const tmpWav = path.join(await tmp(), "say.wav");
+      await writeWav(tmpWav, samples);
+      await ffmpeg(["-i", tmpWav, out]);
+    }
+    process.stdout.write(`${out} (${n.duration.toFixed(1)} s)\n`);
+  } catch (err) {
+    if (err instanceof TtsSetupError) fail(3, err.message, false);
+    throw err;
+  } finally {
+    await narrator.close();
+  }
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      out: { type: "string", short: "o" },
+      json: { type: "boolean" },
+      headed: { type: "boolean" },
+      preview: { type: "boolean" },
+      "keep-temp": { type: "boolean" },
+      quiet: { type: "boolean", short: "q" },
+      voice: { type: "string" },
+      provider: { type: "string" },
+      speed: { type: "string" },
+      "skip-browser": { type: "boolean" },
+      force: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+      version: { type: "boolean", short: "v" },
+    },
+  });
+  const [cmd, arg] = positionals;
+  if (values.quiet) setQuiet(true);
+  if (values.version) {
+    process.stdout.write(require(path.join(pkgRoot, "package.json")).version + "\n");
+    return;
+  }
+  if (values.help || !cmd) {
+    process.stdout.write(HELP + "\n");
+    return;
+  }
+  switch (cmd) {
+    case "render":
+      return cmdRender(arg, values);
+    case "validate":
+      return cmdValidate(arg, !!values.json);
+    case "init": {
+      const file = path.resolve(arg ?? "manus.yaml");
+      if (existsSync(file) && !values.force) fail(1, `${file} finns redan (använd --force för att skriva över).`, false);
+      await writeFile(file, EXAMPLE, "utf8");
+      process.stdout.write(`Skrev ${file}\n`);
+      return;
+    }
+    case "setup":
+      try {
+        return await cmdSetup(values.voice ?? DEFAULT_PIPER_VOICE, !!values["skip-browser"]);
+      } catch (err) {
+        fail(3, (err as Error).message, false);
+      }
+    case "doctor":
+      return cmdDoctor(!!values.json, values.voice ?? DEFAULT_PIPER_VOICE);
+    case "voices":
+      return cmdVoices(values.provider, !!values.json);
+    case "say":
+      return cmdSay(arg, values);
+    case "schema":
+      process.stdout.write(JSON.stringify(scriptJsonSchema(), null, 2) + "\n");
+      return;
+    default:
+      fail(1, `Okänt kommando "${cmd}". Kör agent-video --help.`, false);
+  }
+}

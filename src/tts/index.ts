@@ -1,0 +1,108 @@
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, rename } from "node:fs/promises";
+import path from "node:path";
+import { decodeToPcm, SAMPLE_RATE, type Pcm } from "../render/audio.js";
+import { ttsCacheDir } from "../util/paths.js";
+import type { Logger } from "../util/log.js";
+import { AzureEngine, DEFAULT_AZURE_VOICE } from "./azure.js";
+import { splitIntoCues, toSpokenText } from "./chunk.js";
+import { DEFAULT_PIPER_VOICE, PiperEngine } from "./piper.js";
+import type { TtsEngine, VoiceOptions } from "./types.js";
+import { WindowsEngine } from "./windows.js";
+
+export type { VoiceOptions } from "./types.js";
+
+export function resolveVoiceOptions(v: Partial<VoiceOptions> | undefined): VoiceOptions {
+  const provider = v?.provider ?? (process.env.AGENT_VIDEO_TTS as VoiceOptions["provider"] | undefined) ?? "piper";
+  const defaultVoice = provider === "azure" ? DEFAULT_AZURE_VOICE : provider === "piper" ? DEFAULT_PIPER_VOICE : "";
+  return {
+    provider,
+    voice: v?.voice ?? defaultVoice,
+    language: v?.language ?? "sv-SE",
+    speed: v?.speed ?? 1,
+    volume: v?.volume ?? 1,
+  };
+}
+
+export function createEngine(opts: VoiceOptions): TtsEngine | null {
+  switch (opts.provider) {
+    case "piper":
+      return new PiperEngine(opts);
+    case "azure":
+      return new AzureEngine(opts);
+    case "windows":
+      return new WindowsEngine(opts);
+    case "none":
+      return null;
+  }
+}
+
+export interface SpokenCue {
+  text: string;
+  pcm: Pcm;
+  /** Förskjutning från replikens start, sekunder. */
+  offset: number;
+}
+
+export interface Narration {
+  cues: SpokenCue[];
+  duration: number;
+}
+
+/** Uppskattad taltid när ingen röst används (≈ 14 tecken/s, svenskt lugnt tempo). */
+export function estimateSpeechSeconds(text: string, speed = 1): number {
+  return Math.max(0.8, text.length / 14 / speed);
+}
+
+export class Narrator {
+  private engine: TtsEngine | null;
+  constructor(
+    readonly opts: VoiceOptions,
+    private readonly tmpDir: string,
+    private readonly log: Logger,
+    /** Paus mellan meningar inom samma replik, sekunder. */
+    private readonly sentenceGap = 0.28,
+  ) {
+    this.engine = createEngine(opts);
+  }
+
+  /** Syntetiserar en replik. `caption` (om angiven) styr undertexten men inte talet. */
+  async narrate(say: string): Promise<Narration> {
+    const pieces = splitIntoCues(say);
+    const cues: SpokenCue[] = [];
+    let t = 0;
+    for (const text of pieces) {
+      const pcm = await this.speak(text);
+      cues.push({ text, pcm, offset: t });
+      t += pcm.duration + this.sentenceGap;
+    }
+    return { cues, duration: Math.max(0, t - this.sentenceGap) };
+  }
+
+  private async speak(caption: string): Promise<Pcm> {
+    const text = toSpokenText(caption, this.opts.language);
+    if (!this.engine) {
+      const duration = estimateSpeechSeconds(text, this.opts.speed);
+      return { samples: new Int16Array(Math.round(duration * SAMPLE_RATE)), duration };
+    }
+    const key = createHash("sha256").update(this.engine.cacheKey()).update("\u0000").update(text).digest("hex").slice(0, 32);
+    const cacheDir = ttsCacheDir();
+    await mkdir(cacheDir, { recursive: true });
+    const cached = path.join(cacheDir, `${key}.audio`);
+    if (!existsSync(cached)) {
+      const tmp = path.join(this.tmpDir, `${key}.wav`);
+      this.log(`  röst: "${text.length > 60 ? text.slice(0, 57) + "…" : text}"`);
+      await this.engine.synthesize(text, tmp);
+      // Atomiskt in i cachen (flera samtidiga renderingar ska inte se halvskrivna filer).
+      const staging = `${cached}.${process.pid}.tmp`;
+      await copyFile(tmp, staging);
+      await rename(staging, cached);
+    }
+    return decodeToPcm(cached, this.tmpDir);
+  }
+
+  async close(): Promise<void> {
+    await this.engine?.close();
+  }
+}

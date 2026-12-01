@@ -1,0 +1,46 @@
+{
+  "name": "agent-video",
+  "version": "0.1.0",
+  "description": "Spelar in narrerade demovideor av webbappar åt AI-agenter: muspekare med klickeffekt, undertexter och svensk text-till-tal.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sockulags/video.git"
+  },
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/sockulags/video/issues"
+  },
+  "homepage": "https://github.com/sockulags/video#readme",
+  "dependencies": {
+    "ffmpeg-static": "^5.3.0",
+    "playwright": "1.63.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "agent-video": "bin/agent-video.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "scripts",
+    "docs",
+    "skill"
+  ]
+}

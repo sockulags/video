@@ -1,0 +1,13 @@
+# Startar demoappen via `server` och gör en snabb inspelning.
+url: http://127.0.0.1:4791/
+server:
+  command: node serve.mjs ../../examples/demo-app 4791
+  url: http://127.0.0.1:4791/
+voice: { provider: none }
+steps:
+  - say: "Vi lägger till en uppgift."
+    do:
+      - type: "Testa servern"
+        into: "#new-todo"
+      - press: Enter
+      - waitFor: "text=Testa servern"

@@ -1,0 +1,14 @@
+# Synktest: färgbyten vid kända tidpunkter. Används av test/sync.test.mjs.
+url: sync.html
+voice: { provider: none }
+subtitles: { burnIn: false }
+steps:
+  - timing: before
+    pause: 0
+    do: [{ wait: 1.0 }, { eval: "document.body.style.background='#ff0000'" }, { wait: 1.3 }]
+  - timing: before
+    pause: 0
+    do: [{ eval: "document.body.style.background='#00ff00'" }, { wait: 1.7 }]
+  - timing: before
+    pause: 0
+    do: [{ eval: "document.body.style.background='#0000ff'" }, { wait: 1.0 }]

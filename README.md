@@ -1,0 +1,165 @@
+# agent-video
+
+Gör narrerade demovideor av webbappar – byggd för att AI-agenter ska kunna
+visa upp det de har byggt. Agenten skriver ett kort manus (YAML), kör ett
+kommando och får en färdig `.mp4`:
+
+- **Synlig muspekare** som rör sig mjukt och naturligt, med **klickeffekt**
+- **Svensk berättarröst** (text till tal) som förklarar vad som händer
+- **Undertexter** – inbrända i bilden, som valbart spår i mp4, och som `.srt`/`.vtt`
+- **Behaglig takt**: talet syntetiseras först, så varje steg får exakt den tid
+  repliken behöver – pekaren rör sig medan rösten berättar
+- Titelkort, markeringar med etiketter, tangentbrickor och ritade rullgardinsmenyer
+- 1080p, H.264/AAC, normaliserad ljudnivå – spelas överallt
+
+Inget gränssnitt: allt sker via kommandoraden eller ett Node-API, med
+maskinläsbar JSON-utdata och tydliga felmeddelanden.
+
+## Installation (Windows)
+
+Krav: [Node.js 20+](https://nodejs.org) och [Python 3.9+](https://www.python.org/downloads/) (för den lokala rösten).
+
+```powershell
+winget install OpenJS.NodeJS.LTS Python.Python.3.12   # om de saknas
+git clone https://github.com/sockulags/video.git agent-video
+cd agent-video
+npm install                 # bygger även projektet
+npm install -g .            # gör kommandot `agent-video` tillgängligt överallt
+agent-video setup           # en gång: laddar ner svensk röst + webbläsare
+agent-video doctor          # kontrollera att allt är OK
+```
+
+`setup` skapar en isolerad Python-miljö med [Piper](https://github.com/OHF-Voice/piper1-gpl)
+och laddar ner rösten `sv_SE-alma-medium` från Hugging Face till
+`%LOCALAPPDATA%\agent-video`. ffmpeg följer med paketet. Om Playwrights Chromium
+inte kan installeras används Microsoft Edge automatiskt.
+
+Fungerar likadant på macOS och Linux (data hamnar i `~/.cache/agent-video`).
+
+## Snabbstart
+
+```powershell
+agent-video init demo.yaml                      # exempelmanus att utgå från
+agent-video validate demo.yaml                  # kontrollera manuset
+agent-video render demo.yaml --preview          # snabb provkörning utan röst
+agent-video render demo.yaml -o demo.mp4        # den riktiga videon
+```
+
+Prova med den medföljande demoappen:
+
+```powershell
+agent-video render examples/demo-app/demo.yaml -o out/demo.mp4
+```
+
+## Ett manus
+
+```yaml
+title: "Ny funktion: Filtrera uppgifter"
+url: http://localhost:5173
+server:                       # valfritt – startar appen och stänger den efteråt
+  command: npm run dev
+  url: http://localhost:5173
+steps:
+  - do:
+      - card: "Filtrera uppgifter"
+        subtitle: "Nytt i version 2.3"
+    say: "I den här videon visar vi hur du filtrerar dina uppgifter."
+
+  - say: "Vi skriver in en ny uppgift och trycker på Enter."
+    do:
+      - type: "Köpa mjölk"
+        into: "#new-todo"
+      - press: Enter
+
+  - say: "Klicka på Klara för att bara se färdiga uppgifter."
+    do:
+      - click: "role=button[name='Klara']"
+```
+
+Fullständig referens: **[docs/MANUS.md](docs/MANUS.md)**.
+
+## Utdata
+
+| Fil | Innehåll |
+|-----|----------|
+| `demo.mp4` | Videon (1920×1080, 30 fps, H.264/AAC, svenskt undertextspår) |
+| `demo.srt`, `demo.vtt` | Undertexter |
+| `demo.jpg` | Omslagsbild |
+| `demo.json` | Tidslinje för steg och undertexter |
+
+Med `--json` skrivs resultatet som en JSON-rad på stdout (loggar går till stderr):
+
+```json
+{"ok":true,"video":"C:\\...\\demo.mp4","srt":"...","duration":39.4,"width":1920,"height":1080,"steps":[...],"cues":[...]}
+```
+
+Avslutningskoder: `0` ok · `1` fel i manuset · `2` fel under inspelningen (t.ex. en selektor
+som inte hittas – en skärmbild sparas bredvid videon och felet listar klickbara element
+på sidan) · `3` något är inte installerat.
+
+## Röster
+
+| `voice.provider` | Röster | Kommentar |
+|------------------|--------|-----------|
+| `piper` (standard) | `sv_SE-alma-medium` (kvinna, standard), `sv_SE-nst-medium` (man), `sv_SE-lisa-medium` (kvinna) | Lokal neural röst, gratis, fungerar offline. `agent-video setup --voice sv_SE-nst-medium` för att hämta fler. |
+| `azure` | `sv-SE-SofieNeural`, `sv-SE-MattiasNeural`, `sv-SE-HilleviNeural` | Högst kvalitet. Kräver en Azure Speech-resurs: sätt `AZURE_SPEECH_KEY` och `AZURE_SPEECH_REGION`. |
+| `windows` | Installerade Windows-röster | Använder Windows egna röster (OneCore/SAPI). Kräver att svenska talpaketet är installerat. |
+| `none` | – | Tyst, med uppskattad taltid. För snabba provkörningar (`--preview`). |
+
+Provlyssna: `agent-video say "Hej! Så här låter jag." -o prov.wav --voice sv_SE-nst-medium`
+
+**Licenser.** Piper ([piper-tts](https://pypi.org/project/piper-tts/)) är GPL-3.0 och installeras
+separat av `setup` – det länkas inte in i den här koden. Rösterna har egna licenser enligt
+sina modellkort: `alma` CC BY 4.0 (ange källa, t.ex. "Röst: Piper alma, NST/Språkbanken,
+CC BY 4.0"), `nst` CC0 (fri), `lisa` ingen angiven licens – undvik den för publicerat material
+tills licensen är utredd. Azure- och Windows-röster följer Microsofts villkor.
+
+Talet cachas, så att rendera om samma manus går fort. Vanliga förkortningar
+("t.ex.", "bl.a.", "20 %") uttalas automatiskt som hela ord, medan undertexten
+visar originaltexten.
+
+## För agenter
+
+Kopiera [`skill/agent-video/SKILL.md`](skill/agent-video/SKILL.md) till
+`~/.claude/skills/agent-video/` (eller in i ditt projekts `.claude/skills/`) så
+vet Claude Code hur tjänsten används. Filen fungerar också som instruktion för
+andra agenter.
+
+## Node-API
+
+```js
+import { loadScriptFile, render } from "agent-video";
+const script = await loadScriptFile("demo.yaml");
+const result = await render(script, { out: "demo.mp4", baseDir: "." });
+```
+
+## Hur det fungerar
+
+1. **Tal först.** Varje replik delas i meningar och syntetiseras (med cache). Varje
+   mening blir en undertext med exakt start och längd från själva ljudet.
+2. **Inspelning.** Playwright styr Chromium. Ett överlägg i en Shadow DOM ritar
+   pekaren, klickeffekter och markeringar ovanpå appen utan att påverka den.
+   Pekaren rör sig längs lätt böjda banor med mjuk acceleration; text skrivs med
+   mänsklig rytm. Bildrutor fångas direkt från Chromium (CDP screencast) med
+   tidsstämplar – skarpare än vanlig skärminspelning.
+3. **Sammansättning.** Rösten mixas in på exakt de tidpunkter då replikerna
+   startade under inspelningen; undertexterna renderas av Chromium som
+   genomskinliga bilder och läggs ovanpå; ffmpeg kodar till H.264/AAC.
+
+Synken mellan bild, röst och undertext är verifierad i testerna till inom en
+bildruta (33 ms).
+
+## Utveckling
+
+```bash
+npm install
+npm run build
+npm test          # enhetstester + integrationstester (kräver Chromium och ffmpeg)
+```
+
+## Exempel
+
+[`examples/demo-app/output/demo.mp4`](examples/demo-app/output/demo.mp4) är renderad från
+[`examples/demo-app/demo.yaml`](examples/demo-app/demo.yaml) med standardinställningarna.
+
+![Omslagsbild](examples/demo-app/output/demo.jpg)

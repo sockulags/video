@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uppgifter – demoapp</title>
+<style>
+  :root { --bg: #f4f6fb; --card: #fff; --text: #1d2433; --muted: #6b7489; --line: #e3e7f0; --accent: #3b5bdb; --ok: #2f9e44; }
+  body.dark { --bg: #12151d; --card: #1b202b; --text: #e8ebf3; --muted: #9aa3b8; --line: #2b3242; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; background: var(--bg); color: var(--text); transition: background .3s, color .3s; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 18px 40px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 22px; display: flex; gap: 10px; align-items: center; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, #4c6ef5, #15aabf); }
+  nav button { background: none; border: 0; font: inherit; color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+  nav button.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); font-weight: 600; }
+  main { max-width: 720px; margin: 36px auto; padding: 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; box-shadow: 0 6px 24px rgba(30, 40, 70, .06); }
+  form { display: flex; gap: 10px; }
+  input[type=text] { flex: 1; font: inherit; font-size: 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+  input[type=text]:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); border-color: var(--accent); }
+  .btn { font: inherit; font-weight: 600; background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 0 20px; cursor: pointer; }
+  .btn:hover { filter: brightness(1.08); }
+  .filters { display: flex; gap: 6px; margin: 18px 0 8px; }
+  .filters button { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 14px; border-radius: 999px; cursor: pointer; }
+  .filters button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 12px; padding: 13px 4px; border-bottom: 1px solid var(--line); font-size: 16px; animation: in .3s ease; }
+  li:last-child { border-bottom: 0; }
+  li.done span { text-decoration: line-through; color: var(--muted); }
+  li input { width: 19px; height: 19px; accent-color: var(--ok); }
+  li .tag { margin-left: auto; font-size: 12px; color: var(--muted); background: var(--bg); padding: 3px 9px; border-radius: 999px; }
+  @keyframes in { from { opacity: 0; transform: translateY(-6px); } }
+  .footer { display: flex; justify-content: space-between; margin-top: 14px; color: var(--muted); font-size: 14px; }
+  .todo-count strong { color: var(--text); }
+  .toast { position: fixed; bottom: 24px; right: 24px; background: #1d2433; color: #fff; padding: 12px 18px; border-radius: 10px; opacity: 0; transform: translateY(10px); transition: .3s; }
+  .toast.show { opacity: 1; transform: none; }
+  #settings { display: none; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  select { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .muted { color: var(--muted); font-size: 14px; margin-top: 3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo"></span>Uppgifter</h1>
+  <nav>
+    <button class="active" data-view="list">Lista</button>
+    <button data-view="settings">Inställningar</button>
+  </nav>
+</header>
+<main>
+  <section id="list" class="card">
+    <form id="add">
+      <input id="new-todo" type="text" placeholder="Vad behöver göras?" autocomplete="off">
+      <button class="btn" type="submit">Lägg till</button>
+    </form>
+    <div class="filters" role="tablist">
+      <button class="on" data-filter="all">Alla</button>
+      <button data-filter="active">Aktiva</button>
+      <button data-filter="done">Klara</button>
+    </div>
+    <ul id="todos"></ul>
+    <div class="footer">
+      <span class="todo-count"><strong id="left">0</strong> kvar att göra</span>
+      <span id="total"></span>
+    </div>
+  </section>
+  <section id="settings" class="card">
+    <div class="row">
+      <div><strong>Tema</strong><div class="muted">Välj ljust eller mörkt utseende</div></div>
+      <select id="theme"><option value="light">Ljust</option><option value="dark">Mörkt</option></select>
+    </div>
+    <div class="row">
+      <div><strong>Påminnelser</strong><div class="muted">Få ett meddelande när en uppgift förfaller</div></div>
+      <input id="reminders" type="checkbox" style="width:20px;height:20px">
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+  const todos = [
+    { text: "Skriva veckorapport", done: true, tag: "Jobb" },
+    { text: "Boka tandläkare", done: false, tag: "Privat" },
+    { text: "Granska pull request", done: false, tag: "Jobb" },
+  ];
+  let filter = "all";
+  const $ = (s) => document.querySelector(s);
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+  function render() {
+    const ul = $("#todos"); ul.innerHTML = "";
+    todos.filter(t => filter === "all" || (filter === "done") === t.done).forEach((t) => {
+      const li = document.createElement("li"); if (t.done) li.className = "done";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = t.done;
+      cb.setAttribute("aria-label", t.text);
+      cb.onchange = () => { t.done = cb.checked; render(); };
+      const span = document.createElement("span"); span.textContent = t.text;
+      const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = t.tag;
+      li.append(cb, span, tag); ul.append(li);
+    });
+    $("#left").textContent = todos.filter(t => !t.done).length;
+    $("#total").textContent = `${todos.length} totalt`;
+  }
+  $("#add").onsubmit = (e) => {
+    e.preventDefault(); const v = $("#new-todo").value.trim(); if (!v) return;
+    todos.unshift({ text: v, done: false, tag: "Ny" }); $("#new-todo").value = ""; render(); toast("Uppgiften lades till");
+  };
+  document.querySelectorAll(".filters button").forEach(b => b.onclick = () => {
+    filter = b.dataset.filter; document.querySelectorAll(".filters button").forEach(x => x.classList.toggle("on", x === b)); render();
+  });
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+    document.querySelectorAll("nav button").forEach(x => x.classList.toggle("active", x === b));
+    $("#list").style.display = b.dataset.view === "list" ? "" : "none";
+    $("#settings").style.display = b.dataset.view === "settings" ? "block" : "none";
+  });
+  $("#theme").onchange = (e) => document.body.classList.toggle("dark", e.target.value === "dark");
+  $("#reminders").onchange = (e) => toast(e.target.checked ? "Påminnelser aktiverade" : "Påminnelser avstängda");
+  render();
+</script>
+</body>
+</html>

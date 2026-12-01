@@ -1,0 +1,50 @@
+# Demo: en kort användarguide för demoappen i samma mapp.
+# Kör:  agent-video render examples/demo-app/demo.yaml -o out/demo.mp4
+title: "Uppgifter – så kommer du igång"
+url: index.html          # relativ sökväg = fil bredvid manuset (annars t.ex. http://localhost:5173)
+pace: normal
+voice:
+  provider: piper
+  voice: sv_SE-alma-medium
+steps:
+  - do:
+      - card: "Uppgifter"
+        subtitle: "Så kommer du igång på en minut"
+    say: "Välkommen! I den här korta guiden visar vi hur du håller koll på dina uppgifter."
+
+  - say: "Överst finns ett fält där du skriver in en ny uppgift."
+    do:
+      - highlight: "#add"
+        label: "Ny uppgift"
+        duration: 2.2
+
+  - say: "Vi skriver Köpa mjölk, och klickar på Lägg till."
+    do:
+      - type: "Köpa mjölk"
+        into: "#new-todo"
+      - click: "role=button[name='Lägg till']"
+
+  - say: "Uppgiften hamnar direkt överst i listan, och räknaren längst ner uppdateras."
+    do:
+      - highlight: ".todo-count"
+        label: "Kvar att göra"
+        duration: 2
+
+  - say: "När något är gjort bockar du bara av det."
+    do:
+      - check: "role=checkbox[name='Boka tandläkare']"
+
+  - say: "Med filtren kan du till exempel visa enbart de uppgifter som är klara."
+    do:
+      - click: "role=button[name='Klara']"
+      - wait: 0.8
+      - click: "role=button[name='Alla']"
+
+  - say: "Under Inställningar kan du byta till mörkt tema."
+    do:
+      - click: "role=button[name='Inställningar']"
+      - select: "#theme"
+        option: "Mörkt"
+
+  - say: "Klart! Nu vet du allt du behöver för att komma igång."
+    pause: 1.2
