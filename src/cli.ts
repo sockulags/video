@@ -336,7 +336,7 @@ async function cmdSay(text: string | undefined, values: Record<string, unknown>)
     const n = await narrator.narrate(text);
     const out = path.resolve((values.out as string) ?? "say.wav");
     const samples = mix(
-      n.cues.map((c) => ({ pcm: c.pcm, at: c.offset })),
+      n.cues.flatMap((c) => (c.pcm ? [{ pcm: c.pcm, at: c.offset }] : [])),
       n.duration + 0.2,
     );
     if (/\.wav$/i.test(out)) await writeWav(out, samples);

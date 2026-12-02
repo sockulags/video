@@ -155,8 +155,9 @@ const result = await render(script, { out: "demo.mp4", baseDir: "." });
 
 ## Hur det fungerar
 
-1. **Tal först.** Varje replik delas i meningar och syntetiseras (med cache). Varje
-   mening blir en undertext med exakt start och längd från själva ljudet.
+1. **Tal först.** Varje replik delas i meningar och syntetiseras (med cache). Rösten läser
+   en hel mening i ett svep. En lång mening delas bara i textningen, och textningen byter i
+   en paus i ljudet.
 2. **Inspelning.** Playwright styr Chromium. Ett överlägg i en Shadow DOM ritar
    pekaren, klickeffekter och markeringar ovanpå appen utan att påverka den.
    Pekaren rör sig längs lätt böjda banor med mjuk acceleration; text skrivs med

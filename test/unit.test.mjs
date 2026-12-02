@@ -5,6 +5,10 @@ import { finalizeCues, toSrt, toVtt, concatList } from "../dist/render/subtitles
 import { mix, SAMPLE_RATE } from "../dist/render/audio.js";
 import { parseScript, ScriptError } from "../dist/script/load.js";
 import { buildSsml } from "../dist/tts/azure.js";
+import { Narrator, quietestSplit, resolveVoiceOptions } from "../dist/tts/index.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 test("delar upp repliker i meningar och respekterar förkortningar", () => {
   assert.deepEqual(splitIntoCues("Hej! Klicka t.ex. på Spara. Klart?"), ["Hej!", "Klicka t.ex. på Spara.", "Klart?"]);
@@ -18,6 +22,36 @@ test("långa meningar delas vid naturliga ställen och blir inte för långa", (
   assert.ok(parts.length >= 2);
   assert.equal(parts.join(" "), s);
   for (const p of parts) assert.ok(p.length <= MAX_CUE_CHARS + 15, p);
+});
+
+test("rösten läser en hel mening i ett svep, och bara textningen delas", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "av-narr-"));
+  try {
+    const long =
+      "För att formuläret ska gå att publicera måste organisationen också ha mejl påslaget och medsökande aktiverat.";
+    const narrator = new Narrator(resolveVoiceOptions({ provider: "none" }), dir, () => {});
+    const { cues, duration } = await narrator.narrate(`Kort mening. ${long}`);
+    assert.ok(splitIntoCues(long).length >= 2, "meningen ska vara lång nog att delas i textningen");
+    assert.deepEqual(cues.map((c) => c.text), ["Kort mening.", ...splitIntoCues(long)]);
+    // Två meningar ger två ljudklipp, hur många undertexter den långa än får.
+    assert.equal(cues.filter((c) => c.pcm).length, 2);
+    const [, first, ...rest] = cues;
+    assert.ok(first.pcm, "den långa meningens första undertext bär ljudet");
+    const spoken = [first, ...rest].reduce((n, c) => n + c.duration, 0);
+    assert.ok(Math.abs(spoken - first.pcm.duration) < 0.001, "undertexterna täcker hela meningens ljud");
+    for (let i = 2; i < cues.length; i++) assert.ok(Math.abs(cues[i].offset - (cues[i - 1].offset + cues[i - 1].duration)) < 0.001);
+    assert.ok(Math.abs(duration - (cues.at(-1).offset + cues.at(-1).duration)) < 0.001);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("textningen byter i en paus i ljudet", () => {
+  // En sekund ton, 0,2 s tystnad från 1,1 s, sedan ton igen. Den beräknade punkten är 1,0 s.
+  const samples = new Int16Array(2 * SAMPLE_RATE).fill(8000);
+  samples.fill(0, Math.round(1.1 * SAMPLE_RATE), Math.round(1.3 * SAMPLE_RATE));
+  const at = quietestSplit({ samples, duration: 2 }, 1.0);
+  assert.ok(at >= 1.1 && at <= 1.3, `delningen hamnade på ${at}`);
 });
 
 test("radbrytning ger högst två balanserade rader", () => {

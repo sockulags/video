@@ -6,7 +6,7 @@ import { decodeToPcm, SAMPLE_RATE, type Pcm } from "../render/audio.js";
 import { ttsCacheDir } from "../util/paths.js";
 import type { Logger } from "../util/log.js";
 import { AzureEngine, DEFAULT_AZURE_VOICE } from "./azure.js";
-import { splitIntoCues, toSpokenText } from "./chunk.js";
+import { splitIntoCues, splitSentences, toSpokenText } from "./chunk.js";
 import { DEFAULT_PIPER_VOICE, PiperEngine } from "./piper.js";
 import type { TtsEngine, VoiceOptions } from "./types.js";
 import { WindowsEngine } from "./windows.js";
@@ -40,9 +40,37 @@ export function createEngine(opts: VoiceOptions): TtsEngine | null {
 
 export interface SpokenCue {
   text: string;
-  pcm: Pcm;
+  /** Ljudet för hela meningen. Bara meningens första undertext bär det. */
+  pcm?: Pcm;
   /** Förskjutning från replikens start, sekunder. */
   offset: number;
+  /** Hur länge undertexten hör till talet, sekunder. */
+  duration: number;
+}
+
+/**
+ * Var en mening delas mellan två undertexter: nära `at` (sekunder), men på det tystaste stället
+ * inom `reach` sekunder, så att textningen byter i en paus och inte mitt i ett ord.
+ */
+export function quietestSplit(pcm: Pcm, at: number, reach = 0.35): number {
+  const rate = pcm.duration > 0 ? pcm.samples.length / pcm.duration : 0;
+  if (!rate) return at;
+  const win = Math.max(1, Math.round(rate * 0.03));
+  const from = Math.max(0, Math.round((at - reach) * rate));
+  const to = Math.min(pcm.samples.length - win, Math.round((at + reach) * rate));
+  let best = Math.round(at * rate);
+  let bestEnergy = Infinity;
+  for (let i = from; i <= to; i += Math.max(1, Math.round(win / 3))) {
+    let energy = 0;
+    for (let j = i; j < i + win; j++) energy += Math.abs(pcm.samples[j]);
+    // Vid lika tystnad vinner stället närmast den beräknade punkten.
+    const score = energy + Math.abs(i - at * rate) * 0.02;
+    if (score < bestEnergy) {
+      bestEnergy = score;
+      best = i + Math.round(win / 2);
+    }
+  }
+  return best / rate;
 }
 
 export interface Narration {
@@ -69,12 +97,22 @@ export class Narrator {
 
   /** Syntetiserar en replik. `caption` (om angiven) styr undertexten men inte talet. */
   async narrate(say: string): Promise<Narration> {
-    const pieces = splitIntoCues(say);
     const cues: SpokenCue[] = [];
     let t = 0;
-    for (const text of pieces) {
-      const pcm = await this.speak(text);
-      cues.push({ text, pcm, offset: t });
+    for (const sentence of splitSentences(say.replace(/\s+/g, " ").trim())) {
+      // Hela meningen läses i ett svep. En lång mening delas bara i textningen.
+      const pcm = await this.speak(sentence);
+      const parts = splitIntoCues(sentence);
+      const total = parts.reduce((n, p) => n + p.length, 0) || 1;
+      let from = 0;
+      let chars = 0;
+      parts.forEach((text, i) => {
+        chars += text.length;
+        const last = i === parts.length - 1;
+        const until = last ? pcm.duration : Math.max(from, quietestSplit(pcm, (pcm.duration * chars) / total));
+        cues.push({ text, pcm: i === 0 ? pcm : undefined, offset: t + from, duration: until - from });
+        from = until;
+      });
       t += pcm.duration + this.sentenceGap;
     }
     return { cues, duration: Math.max(0, t - this.sentenceGap) };

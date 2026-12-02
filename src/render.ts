@@ -291,9 +291,9 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       const end = recorder.now();
 
       if (narr && narrStart !== undefined) {
-        for (const c of narr.cues) clips.push({ pcm: c.pcm, at: narrStart + c.offset });
+        for (const c of narr.cues) if (c.pcm) clips.push({ pcm: c.pcm, at: narrStart + c.offset });
         if (step.caption) cues.push(...spreadCaption(step.caption, narrStart, narr.duration));
-        else for (const c of narr.cues) cues.push({ start: narrStart + c.offset, end: narrStart + c.offset + c.pcm.duration, text: c.text });
+        else for (const c of narr.cues) cues.push({ start: narrStart + c.offset, end: narrStart + c.offset + c.duration, text: c.text });
       } else if (step.caption) {
         cues.push(...spreadCaption(step.caption, start + 0.1, Math.max(2.5, end - start - 0.3)));
       }
