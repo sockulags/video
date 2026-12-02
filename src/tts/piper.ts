@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -37,39 +37,79 @@ export function piperStatus(voice = DEFAULT_PIPER_VOICE) {
   return { python: python ?? null, pythonReady: !!python, model, modelReady: existsSync(model) && existsSync(`${model}.json`) };
 }
 
-/** Hittar en systempython (≥3.9) att bygga Piper-miljön med. */
-async function findSystemPython(): Promise<{ cmd: string; args: string[] }> {
+/**
+ * Pythonversioner som Pipers beroenden (onnxruntime) har färdiga paket för.
+ * Den senaste Pythonversionen saknar ofta paket i flera månader, så vi väljer
+ * hellre en beprövad version än den nyaste.
+ */
+export const PIPER_PYTHON_MIN: [number, number] = [3, 9];
+export const PIPER_PYTHON_MAX: [number, number] = [3, 14];
+const PREFERRED_MINORS = [12, 13, 11, 14, 10, 9];
+
+const VERSION_PROBE = "import sys; print('%d.%d' % sys.version_info[:2])";
+
+function supported(version: string): boolean {
+  const [maj, min] = version.split(".").map(Number);
+  if (maj !== 3) return false;
+  return min >= PIPER_PYTHON_MIN[1] && min <= PIPER_PYTHON_MAX[1];
+}
+
+async function pythonVersion(cmd: string, args: string[]): Promise<string | undefined> {
+  try {
+    const r = await run(cmd, [...args, "-c", VERSION_PROBE], { check: false });
+    return r.code === 0 ? r.stdout.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Hittar en systempython i det intervall som Piper stöder (helst 3.12). */
+async function findSystemPython(): Promise<{ cmd: string; args: string[]; version: string }> {
   const candidates: { cmd: string; args: string[] }[] =
     process.platform === "win32"
       ? [
-          { cmd: "py", args: ["-3"] },
+          // Windows-startaren `py -3` väljer den NYASTE versionen – därför ber vi om en bestämd.
+          ...PREFERRED_MINORS.map((m) => ({ cmd: "py", args: [`-3.${m}`] })),
           { cmd: "python", args: [] },
           { cmd: "python3", args: [] },
         ]
       : [
+          ...PREFERRED_MINORS.map((m) => ({ cmd: `python3.${m}`, args: [] })),
           { cmd: "python3", args: [] },
           { cmd: "python", args: [] },
         ];
+  const found: string[] = [];
   for (const c of candidates) {
-    try {
-      const r = await run(c.cmd, [...c.args, "-c", "import sys; print(sys.version_info >= (3, 9))"], { check: false });
-      if (r.code === 0 && r.stdout.trim() === "True") return c;
-    } catch {
-      /* prova nästa */
-    }
+    const version = await pythonVersion(c.cmd, c.args);
+    if (!version) continue;
+    if (supported(version)) return { ...c, version };
+    found.push(version);
   }
+  const range = `${PIPER_PYTHON_MIN.join(".")}–${PIPER_PYTHON_MAX.join(".")}`;
   throw new TtsSetupError(
-    "Hittade ingen Python 3.9+ för att installera Piper. Installera Python (t.ex. `winget install Python.Python.3.12`) och kör `agent-video setup` igen, eller använd voice.provider \"windows\" eller \"azure\".",
+    found.length
+      ? `Piper behöver Python ${range}, men hittade bara ${[...new Set(found)].join(", ")}. Installera Python 3.12 (t.ex. \`winget install Python.Python.3.12\`) – den kan ligga bredvid din nuvarande – och kör \`agent-video setup\` igen. Eller använd voice.provider "windows" eller "azure".`
+      : `Hittade ingen Python ${range} för att installera Piper. Installera Python 3.12 (t.ex. \`winget install Python.Python.3.12\`) och kör \`agent-video setup\` igen, eller använd voice.provider "windows" eller "azure".`,
   );
 }
 
 /** Skapar en isolerad Python-miljö med piper-tts och laddar ner rösten från Hugging Face. */
 export async function setupPiper(voice: string, log: Logger): Promise<void> {
   let python = resolvePython();
+  const venv = piperVenvDir();
+  // En miljö från ett tidigare försök med en Python som inte stöds byggs om.
+  if (python && !process.env.AGENT_VIDEO_PIPER_PYTHON) {
+    const v = await pythonVersion(python, []);
+    const ready = v && (await run(python, ["-c", "import piper"], { check: false })).code === 0;
+    if (!ready && (!v || !supported(v))) {
+      log(`Python-miljön för Piper använder Python ${v ?? "?"} som inte stöds – bygger om den.`);
+      await rm(venv, { recursive: true, force: true });
+      python = undefined;
+    }
+  }
   if (!python) {
     const sys = await findSystemPython();
-    const venv = piperVenvDir();
-    log(`Skapar Python-miljö för Piper i ${venv}`);
+    log(`Skapar Python-miljö (Python ${sys.version}) för Piper i ${venv}`);
     await mkdir(path.dirname(venv), { recursive: true });
     await run(sys.cmd, [...sys.args, "-m", "venv", venv]);
     python = venvPython(venv);
