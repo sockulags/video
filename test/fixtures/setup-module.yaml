@@ -16,6 +16,7 @@ steps:
       - expect: "#who"
         text: "Inloggad som anna"
       - expectNot: "#dev-badge"
+      - expectNot: "#dev-badge span"
       - click: "#hej"
       - expect: "#out"
         text: "Hej!"

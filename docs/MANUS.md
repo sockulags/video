@@ -77,7 +77,8 @@ setup:
 Modulen har en default-export som får sidan och manuset:
 
 ```js
-export default async function ({ page, context, script, url, with: values, baseDir, fail }) {
+export default async function ({ page, context, script, url, with: values, baseDir, fail, secret }) {
+  secret(process.env.APP_PASSWORD);            // maskeras i fel och rapport
   await page.goto(new URL("/login", url).toString());
   // … logga in …
   if (!ok) fail("Inloggningen kom inte tillbaka till appen.");
@@ -96,16 +97,20 @@ export default async function ({ page, context, script, url, with: values, baseD
 
 `hide` tar en CSS-selektor eller en lista. Elementen döljs på varje sida och efter varje
 navigering, även i nya flikar. Använd det för sådant som inte hör till appen, till exempel
-utvecklingsserverns märke. Ett dolt element räknas som osynligt av `expect`, så dölj aldrig
-något som ett påstående handlar om. Rapporten listar det som doldes under `hidden`.
+utvecklingsserverns märke. Elementets barn döljs också, även om de sätter sin egen synlighet.
+Ett dolt element räknas som osynligt av `expect`, så dölj aldrig något som ett påstående
+handlar om. En selektor som webbläsaren inte kan tolka avbryter körningen (kod 2) i stället för
+att hoppas över. Rapporten listar det som doldes under `hidden`.
 
 ## Vilken app spelades in?
 
 `server.reuseExisting` är `true` som standard: svarar något redan på adressen spelas det in.
 Det är bekvämt, men appen kan då vara en annan utcheckning än den du har ändrat. Sätt
 `reuseExisting: false` när videon ska vara ett bevis. Då startar körningen alltid appen
-själv och avbryter om porten redan är upptagen. Rapporten säger vilket det blev:
-`server.started` är `true` när körningen startade appen.
+själv. Den avbryter (kod 2) om något redan lyssnar på porten i `server.url` eller `url`, även
+en app som svarar långsamt eller med fel. Välj då en annan port, och stäng aldrig en app som du
+inte själv har startat. Rapporten säger vilket det blev: `server.started` är `true` när
+körningen startade appen.
 
 ## Steg
 

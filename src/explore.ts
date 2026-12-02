@@ -127,7 +127,7 @@ export async function explore(target: string, log: Logger): Promise<ExploreResul
     .launch({ channel: script?.browser?.channel && script.browser.channel !== "chromium" ? script.browser.channel : undefined })
     .catch(() => (process.platform === "win32" ? chromium.launch({ channel: "msedge" }) : Promise.reject(new Error("Kunde inte starta webbläsaren. Kör `agent-video setup`."))));
   try {
-    if (script?.server) server = await startServer(script.server, baseDir, log);
+    if (script?.server) server = await startServer(script.server, baseDir, log, url);
     const ctx = await browser.newContext({
       viewport: script?.viewport ?? { width: 1280, height: 720 },
       locale: script?.browser?.locale ?? "sv-SE",

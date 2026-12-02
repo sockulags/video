@@ -1,14 +1,18 @@
 // Liten testapp med inloggning: node login-server.mjs <port>
 // "/" kräver en kaka och visar vem som är inloggad. "/login" sätter kakan.
-// Sidan har ett märke (#dev-badge) av det slag en utvecklingsserver ritar.
+// Sidan har ett märke (#dev-badge) av det slag en utvecklingsserver ritar. Märkets barn sätter
+// sin egen visibility, som ett märke i en riktig app kan göra.
+// Med en tredje parameter väntar servern så många millisekunder före varje svar.
 import http from "node:http";
 
 const port = Number(process.argv[2]);
+const delay = Number(process.argv[3] ?? 0);
 const page = (body) =>
-  `<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>Testapp</title></head><body>${body}<div id="dev-badge" style="position:fixed;right:8px;bottom:8px;background:#c00;color:#fff;padding:4px 8px">DEV</div></body></html>`;
+  `<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>Testapp</title></head><body>${body}<div id="dev-badge" style="position:fixed;right:8px;bottom:8px;background:#c00;color:#fff;padding:4px 8px"><span style="visibility:visible">DEV</span></div></body></html>`;
 
 http
-  .createServer((req, res) => {
+  .createServer(async (req, res) => {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
     const url = new URL(req.url, "http://x");
     const user = /(?:^|;\s*)user=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
     if (url.pathname === "/login" && req.method === "POST") {

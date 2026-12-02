@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { explore, loadScriptFile, parseScript, render } from "../dist/index.js";
+import { portTaken } from "../dist/util/server.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, "fixtures");
@@ -31,7 +32,7 @@ test("en förberedelsemodul loggar in utanför bild, och hide döljer märket", 
   assert.deepEqual(res.hidden, ["#dev-badge"]);
   assert.deepEqual(res.server, { url: "http://127.0.0.1:4792/login", started: true });
   assert.equal(res.steps.length, 1, "förberedelsen är inget steg i videon");
-  assert.equal(res.checks.length, 3);
+  assert.equal(res.checks.length, 4);
   assert.ok(res.checks.every((c) => c.passed));
 });
 
@@ -72,15 +73,17 @@ test("explore kör förberedelsen och listar den inloggade sidans element", { ti
   await rm(path.dirname(res.screenshot), { recursive: true, force: true });
 });
 
-test("reuseExisting: false vägrar spela in en app som redan svarar", { timeout: 120_000 }, async () => {
-  const other = spawn(process.execPath, [path.join(fixtures, "login-server.mjs"), "4795"], { stdio: "ignore" });
+test("reuseExisting: false vägrar när porten är upptagen, även av en app som svarar långsamt", { timeout: 120_000 }, async () => {
+  // Appen väntar 4 s före varje svar, längre än en vanlig hälsokoll. Den håller ändå porten.
+  const other = spawn(process.execPath, [path.join(fixtures, "login-server.mjs"), "4795", "4000"], { stdio: "ignore" });
   try {
     await new Promise((resolve, reject) => {
       const until = Date.now() + 10_000;
-      const poll = () =>
-        fetch("http://127.0.0.1:4795/login")
-          .then(resolve)
-          .catch(() => (Date.now() > until ? reject(new Error("testappen startade inte")) : setTimeout(poll, 100)));
+      const poll = async () => {
+        if (await portTaken("http://127.0.0.1:4795/")) resolve();
+        else if (Date.now() > until) reject(new Error("testappen startade inte"));
+        else setTimeout(poll, 100);
+      };
       poll();
     });
     const script = parseScript(
@@ -94,10 +97,49 @@ test("reuseExisting: false vägrar spela in en app som redan svarar", { timeout:
     );
     const dir = await mkdtemp(path.join(os.tmpdir(), "av-reuse-"));
     tempDirs.push(dir);
-    await assert.rejects(render(script, { out: path.join(dir, "reuse.mp4"), baseDir: fixtures, log: () => {} }), /svarar redan på/);
+    await assert.rejects(render(script, { out: path.join(dir, "reuse.mp4"), baseDir: fixtures, log: () => {} }), /lyssnar redan på/);
   } finally {
     other.kill();
   }
+});
+
+test("en ogiltig selektor i hide avbryter i stället för att se ut som att något doldes", { timeout: 120_000 }, async () => {
+  const script = parseScript(
+    JSON.stringify({
+      url: "../../examples/demo-app/index.html",
+      voice: { provider: "none" },
+      preview: { gif: false },
+      hide: ["#ok", ".trasig["],
+      steps: [{ say: "Hit kommer vi aldrig." }],
+    }),
+  );
+  const dir = await mkdtemp(path.join(os.tmpdir(), "av-hide-"));
+  tempDirs.push(dir);
+  await assert.rejects(render(script, { out: path.join(dir, "hide.mp4"), baseDir: fixtures, log: () => {} }), /Ogiltig selektor i `hide`: \.trasig\[/);
+});
+
+test("en förberedelsemodul kan anmäla hemliga värden, och fel som inte är Error-objekt ger ett läsbart meddelande", { timeout: 120_000 }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "av-secret-"));
+  tempDirs.push(dir);
+  const run = (mode) =>
+    render(
+      parseScript(
+        JSON.stringify({
+          url: "../../examples/demo-app/index.html",
+          voice: { provider: "none" },
+          preview: { gif: false },
+          setup: { module: "failing-setup.mjs", with: { mode } },
+          steps: [{ say: "Hit kommer vi aldrig." }],
+        }),
+      ),
+      { out: path.join(dir, `${mode}.mp4`), baseDir: fixtures, log: () => {} },
+    );
+  await assert.rejects(run("secret"), (err) => {
+    assert.match(err.message, /Inloggning med ••• nekades/);
+    assert.ok(!err.message.includes("hemligt-789"));
+    return true;
+  });
+  await assert.rejects(run("string"), /Förberedelsemodulen failing-setup\.mjs misslyckades: bara en sträng/);
 });
 
 test("setup utan module och do är ett fel i manuset", () => {

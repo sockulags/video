@@ -48,7 +48,11 @@ export interface SetupModuleInput {
   baseDir: string;
   /** Avbryter förberedelsen med ett meddelande. */
   fail: (message: string) => never;
+  /** Anmäler ett hemligt värde (t.ex. ett lösenord modulen skriver in), så att det maskeras i fel och rapport. */
+  secret: (value: string) => void;
 }
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err)).split("\n")[0];
 
 /**
  * Kör manusets `setup` innan inspelningen börjar: först modulen, sedan handlingarna.
@@ -59,8 +63,13 @@ export async function runSetup(o: SetupOptions): Promise<SetupResult | undefined
   if (!setup) return undefined;
   const report: SetupReport = { actions: [] };
   const secrets: string[] = [];
+  const mask = (text: string): string => {
+    let out = text;
+    for (const s of secrets) if (s.length >= 3) out = out.split(s).join("•••");
+    return out;
+  };
   const fail = (message: string): never => {
-    throw new SetupError(message);
+    throw new SetupError(mask(message));
   };
 
   if (setup.module) {
@@ -72,7 +81,7 @@ export async function runSetup(o: SetupOptions): Promise<SetupResult | undefined
     try {
       mod = (await import(pathToFileURL(file).href)) as { default?: unknown };
     } catch (err) {
-      return fail(`Förberedelsemodulen ${file} kunde inte läsas in: ${(err as Error).message.split("\n")[0]}`);
+      return fail(`Förberedelsemodulen ${file} kunde inte läsas in: ${messageOf(err)}`);
     }
     if (typeof mod.default !== "function") fail(`${file} måste ha en default-export som är en funktion.`);
     const input: SetupModuleInput = {
@@ -83,12 +92,15 @@ export async function runSetup(o: SetupOptions): Promise<SetupResult | undefined
       with: setup.with ?? {},
       baseDir: o.baseDir,
       fail,
+      secret: (value) => {
+        if (typeof value === "string" && value) secrets.push(value);
+      },
     };
     try {
       await (mod.default as (i: SetupModuleInput) => unknown)(input);
     } catch (err) {
       if (err instanceof SetupError) throw err;
-      fail(`Förberedelsemodulen ${setup.module} misslyckades: ${(err as Error).message.split("\n")[0]}`);
+      fail(`Förberedelsemodulen ${setup.module} misslyckades: ${messageOf(err)}`);
     }
   }
 
@@ -107,7 +119,7 @@ export async function runSetup(o: SetupOptions): Promise<SetupResult | undefined
         try {
           await director.perform(action);
         } catch (err) {
-          fail(director.redact(`Förberedelse, handling "${describeAction(action)}": ${(err as Error).message}`));
+          fail(director.redact(`Förberedelse, handling "${describeAction(action)}": ${messageOf(err)}`));
         }
         report.actions.push(director.redact(describeAction(action)));
       }
@@ -124,34 +136,48 @@ export function hiddenSelectors(script: Script): string[] {
   return Array.isArray(script.hide) ? script.hide : [script.hide];
 }
 
+/** Selektorer i `hide` som webbläsaren inte kan tolka. Ett stavfel ska inte se ut som att något doldes. */
+export async function invalidSelectors(page: Page, selectors: string[]): Promise<string[]> {
+  if (!selectors.length) return [];
+  return page.evaluate(
+    (list) =>
+      list.filter((s) => {
+        try {
+          document.querySelector(s);
+          return false;
+        } catch {
+          return true;
+        }
+      }),
+    selectors,
+  );
+}
+
 /**
  * Körs i sidan före sidans egna skript, på varje sida och efter varje navigering.
- * Regeln läggs i dokumentets egna stilmallar, så den finns redan innan sidan har ett rotelement.
+ * Regeln läggs på två ställen: i dokumentets egna stilmallar, som finns redan innan sidan har ett
+ * rotelement, och som ett stilelement, som står kvar om sidan byter ut listan med stilmallar.
+ * opacity gör att ett barn inte kan ta sig tillbaka i bild med en egen visibility.
  * Allt här serialiseras – inga referenser utanför funktionen.
  */
 export function hideInit(selectors: string[]): void {
-  const apply = () => {
-    try {
-      const sheet = new CSSStyleSheet();
-      for (const s of selectors) {
-        try {
-          sheet.insertRule(`${s} { visibility: hidden !important; }`, sheet.cssRules.length);
-        } catch {
-          /* ogiltig selektor – hoppas över */
-        }
-      }
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (apply()) return;
+  const css = selectors
+    .map((s) => `${s} { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }\n${s} * { visibility: hidden !important; }`)
+    .join("\n");
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  } catch {
+    /* stilelementet nedan räcker */
+  }
   const viaElement = () => {
+    if (document.querySelector("style[data-agent-video-hide]")) return;
     const style = document.createElement("style");
-    style.textContent = selectors.map((s) => `${s} { visibility: hidden !important; }`).join("\n");
+    style.setAttribute("data-agent-video-hide", "");
+    style.textContent = css;
     (document.head ?? document.documentElement).appendChild(style);
   };
-  if (document.documentElement) viaElement();
-  else document.addEventListener("DOMContentLoaded", viaElement, { once: true });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", viaElement, { once: true });
+  else viaElement();
 }

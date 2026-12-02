@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { Director, PACES, VerificationError, describeAction, sleep, type CheckResult } from "./browser/director.js";
 import { overlayInit } from "./browser/overlay.js";
-import { SetupError, hiddenSelectors, hideInit, runSetup, type SetupReport } from "./browser/setup.js";
+import { SetupError, hiddenSelectors, hideInit, invalidSelectors, runSetup, type SetupReport } from "./browser/setup.js";
 import { ScreencastRecorder } from "./browser/recorder.js";
 import { addMusic, decodeToPcm, mix, writeWav, type PlacedClip } from "./render/audio.js";
 import { cameraFilter, planCamera, type CameraMove } from "./render/camera.js";
@@ -161,7 +161,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
 
     // 2. Starta appen (valfritt) och webbläsaren.
     if (script.server) {
-      server = await startServer(script.server, opts.baseDir ?? ".", log).catch((err) => {
+      server = await startServer(script.server, opts.baseDir ?? ".", log, script.url).catch((err) => {
         throw new RenderError((err as Error).message);
       });
     }
@@ -183,6 +183,8 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       fontSize: subs.fontSize,
     });
     page = await context.newPage();
+    const badHide = await invalidSelectors(page, hidden);
+    if (badHide.length) throw new RenderError(`Ogiltig selektor i \`hide\`: ${badHide.join(", ")}. Inget hade dolts. Rätta manuset.`);
     // En `url` utan protokoll tolkas som en lokal fil relativt manuset.
     const baseUrl =
       script.url && !/^[a-z][a-z0-9+.-]*:/i.test(script.url)
