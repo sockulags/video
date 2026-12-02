@@ -1,6 +1,7 @@
 /**
- * Delar upp en replik i undertextbitar. Varje bit syntetiseras för sig, så
- * att varje undertext får exakt start- och sluttid från själva ljudet.
+ * Delar upp en replik i meningar och undertextbitar. Rösten läser en hel mening i taget
+ * (`splitSentences`), så att satsmelodin inte bryts mitt i meningen. En lång mening delas
+ * bara i textningen (`splitIntoCues`).
  */
 export const MAX_CUE_CHARS = 84;
 
@@ -18,7 +19,7 @@ export function splitIntoCues(text: string, maxChars = MAX_CUE_CHARS): string[] 
   return out;
 }
 
-function splitSentences(text: string): string[] {
+export function splitSentences(text: string): string[] {
   // Skydda förkortningar från att tolkas som meningsslut.
   let protectedText = text;
   ABBREVIATIONS.forEach((abbr, i) => {

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="utf-8" />
+    <title>Scrollning</title>
+    <style>
+      body { margin: 0; font: 16px sans-serif; }
+      /* En scrollbar yta som klipper sitt innehåll, fast hela ytan ryms i fönstret. */
+      #yta { height: 300px; overflow: auto; border: 1px solid #888; margin: 20px; }
+      #yta .luft { height: 700px; }
+      /* En fast sidfot som ligger över sidans nedre del. */
+      #sida { height: 1400px; padding: 20px; }
+      #fot { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; background: #222; color: #fff; }
+      button { padding: 10px 16px; }
+      #skymd { position: absolute; top: 640px; left: 40px; }
+      #resultat { position: fixed; top: 0; right: 0; background: #fff; padding: 4px; }
+    </style>
+  </head>
+  <body>
+    <div id="yta">
+      <div class="luft"></div>
+      <button id="klippt">Klippt av ytan</button>
+      <div class="luft"></div>
+    </div>
+    <div id="sida">
+      <button id="skymd">Skymd av sidfoten</button>
+    </div>
+    <div id="fot">Sidfot</div>
+    <div id="resultat"></div>
+    <script>
+      // Antecknar, för varje knapp, om knappen syntes i punkten där pekaren först nådde den.
+      const seen = {};
+      document.addEventListener("mousemove", (e) => {
+        for (const id of ["klippt", "skymd"]) {
+          if (id in seen) continue;
+          const b = document.getElementById(id);
+          const r = b.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue;
+          seen[id] = document.elementFromPoint(e.clientX, e.clientY) === b;
+        }
+      });
+      for (const id of ["klippt", "skymd"]) {
+        document.getElementById(id).addEventListener("click", () => {
+          const row = document.createElement("div");
+          row.id = `svar-${id}`;
+          row.textContent = seen[id] === true ? `${id}: i bild` : `${id}: utanför bild`;
+          document.getElementById("resultat").append(row);
+        });
+      }
+    </script>
+  </body>
+</html>

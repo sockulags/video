@@ -1,0 +1,15 @@
+# Det som klickas ska synas i bild när pekaren når det, även när fönstret inte behöver scrollas.
+url: scroll.html
+voice: { provider: none }
+preview: { gif: false }
+steps:
+  - caption: "En knapp som en scrollbar yta klipper"
+    do:
+      - click: "#klippt"
+      - expect: "#svar-klippt"
+        text: "klippt: i bild"
+  - caption: "En knapp som en fast sidfot ligger över"
+    do:
+      - click: "#skymd"
+      - expect: "#svar-skymd"
+        text: "skymd: i bild"

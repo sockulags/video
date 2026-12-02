@@ -99,6 +99,10 @@ Länkar som öppnar ny flik följs automatiskt; `closeTab: true` går tillbaka.
 - **Selektorer**: använd dem `explore` föreslår. `role=…[name=…]` före `#id` före `text=`.
 - **Testdata**: börja från ett känt läge (seedad databas, `setup` eller `storageState` för
   inloggning, `typeSecret` för lösenord). Visa aldrig riktiga personuppgifter.
+- **Det som klickas syns i bild.** Inspelaren scrollar själv in målet för varje handling, även
+  när en scrollbar yta klipper det eller en fast sidfot ligger över det. Lägg inte till egna
+  `scroll` för det. Ser du i granskningen ett klick på något som inte syns, är det ett fel i
+  inspelaren: säg det till användaren.
 - **Inloggning hör hemma i `setup`**, inte i stegen: den körs utanför bild och videon börjar
   inloggad. Nämn i leveransen vad `setup` gjorde och vad `hide` dolde (står i rapporten).
 - **Rätt app**: med `reuseExisting: false` startar körningen appen själv. Står det

@@ -119,7 +119,7 @@ Varje steg har en replik och/eller handlingar:
 
 | Fält      | Betydelse |
 |-----------|-----------|
-| `say`     | Det rösten säger. Visas också som undertext, mening för mening. |
+| `say`     | Det rösten säger. Rösten läser en hel mening i ett svep. Visas också som undertext, och en lång mening delas då bara i textningen. |
 | `caption` | Valfri undertext som skiljer sig från `say` (eller undertext utan röst). |
 | `do`      | Lista med handlingar som utförs i ordning. |
 | `timing`  | `with` (standard): tal och handlingar startar samtidigt – pekaren börjar röra sig strax efter att rösten börjat. `after`: säg först, gör sedan ("Nu ska vi klicka på Spara."). `before`: gör först, berätta sedan om resultatet ("Som du ser sparades filen."). |
@@ -154,6 +154,14 @@ och handlingarna är klara, plus en kort paus. Du behöver alltså inte lägga i
 | `waitForUrl` | `- waitForUrl: "/klart"` | Väntar tills URL:en innehåller texten. |
 | `card` | `- card: "Ny funktion"`<br>`  subtitle: "Version 2.3"` | Helskärms titelkort. Ligger det först i videon börjar videon direkt på kortet. |
 | `eval` | `- eval: "localStorage.clear()"` | Kör JavaScript i sidan (syns inte). Nödutgång för att t.ex. återställa testdata. |
+
+### Målet scrollas in i bild
+
+Innan pekaren rör sig mot ett element (`click`, `hover`, `moveTo`, `type` med `into`, `select`,
+`check`, `upload`, `highlight`) mjukscrollas elementet till mitten om det inte syns helt. Det
+gäller också när elementet ligger inom fönstret men klipps av en scrollbar yta, eller när något
+annat ligger över det, till exempel en fast sidfot. Klicket sker alltså aldrig på något som
+tittaren inte ser. Du behöver ingen egen `scroll` före en handling.
 
 ## Kontroller – det som gör videon till ett bevis
 
