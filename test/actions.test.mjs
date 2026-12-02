@@ -13,7 +13,7 @@ const tempDirs = [];
 after(() => Promise.all(tempDirs.map((d) => rm(d, { recursive: true, force: true }))));
 process.env.AGENT_VIDEO_TEST_SECRET = "hemligt-123";
 
-for (const name of ["actions", "server"]) {
+for (const name of ["actions", "server", "scroll"]) {
   test(`manus ${name}.yaml renderas utan fel`, { timeout: 120_000 }, async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), `av-${name}-`));
   tempDirs.push(dir);

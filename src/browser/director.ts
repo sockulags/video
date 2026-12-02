@@ -279,11 +279,39 @@ export class Director {
     return items.map((i) => [i.selector, ...i.alternatives].join("  eller  "));
   }
 
-  /** Mjukscrollar elementet till mitten av fönstret om det inte redan syns helt. */
+  /**
+   * Mjukscrollar elementet till mitten om det inte redan syns helt i bild. "I bild" betyder mer än
+   * att det ligger inom fönstret: en scrollbar behållare får inte klippa det, och inget annat, till
+   * exempel en fast sidfot, får ligga över dess mitt. Annars siktar pekaren på en punkt där
+   * elementet inte syns, och webbläsaren scrollar först i samma ögonblick som klicket sker.
+   */
   async scrollIntoView(loc: Locator): Promise<void> {
+    // Koden körs i sidan och måste vara fristående.
     const needs = await loc.evaluate((el) => {
       const r = el.getBoundingClientRect();
-      return r.top < 0 || r.left < 0 || r.bottom > window.innerHeight || r.right > window.innerWidth;
+      let top = Math.max(r.top, 0);
+      let left = Math.max(r.left, 0);
+      let bottom = Math.min(r.bottom, window.innerHeight);
+      let right = Math.min(r.right, window.innerWidth);
+      let roomY = window.innerHeight;
+      let roomX = window.innerWidth;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const s = getComputedStyle(p);
+        if (!/auto|scroll|hidden|clip/.test(`${s.overflowX} ${s.overflowY}`)) continue;
+        const c = p.getBoundingClientRect();
+        top = Math.max(top, c.top);
+        left = Math.max(left, c.left);
+        bottom = Math.min(bottom, c.bottom);
+        right = Math.min(right, c.right);
+        roomY = Math.min(roomY, c.height);
+        roomX = Math.min(roomX, c.width);
+      }
+      // Ett element som är större än sin yta kan aldrig synas helt. Då räcker det att ytan är fylld.
+      if (bottom - top < Math.min(r.height, roomY) - 1 || right - left < Math.min(r.width, roomX) - 1) return true;
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      if (!hit) return true;
+      // En förälder i träffpunkten räknas som synligt: så ser en dold inmatning med ritad etikett ut.
+      return !(el.contains(hit) || hit.contains(el));
     });
     if (!needs) return;
     await loc.evaluate((el) => el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" }));
