@@ -9,7 +9,7 @@ preview: { gif: false }
 setup:
   module: login.mjs
   with: { user: anna }
-hide: "#dev-badge"
+hide: "#finns-inte, #dev-badge"
 steps:
   - say: "Videon börjar inloggad."
     do:

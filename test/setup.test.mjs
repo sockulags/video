@@ -29,7 +29,7 @@ test("en förberedelsemodul loggar in utanför bild, och hide döljer märket", 
   const { run } = await renderFixture("setup-module");
   const res = await run();
   assert.equal(res.setup.module, "login.mjs");
-  assert.deepEqual(res.hidden, ["#dev-badge"]);
+  assert.deepEqual(res.hidden, ["#finns-inte, #dev-badge"]);
   assert.deepEqual(res.server, { url: "http://127.0.0.1:4792/login", started: true });
   assert.equal(res.steps.length, 1, "förberedelsen är inget steg i videon");
   assert.equal(res.checks.length, 4);

@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, type Frame, type Page } from "playwright";
-import { hiddenSelectors, hideInit, runSetup } from "./browser/setup.js";
+import { hiddenSelectors, hideInit, invalidSelectors, runSetup } from "./browser/setup.js";
 import { loadScriptFile } from "./script/load.js";
 import type { Script } from "./script/schema.js";
 import { inspectDirFor, purgeStale } from "./util/cleanup.js";
@@ -138,6 +138,8 @@ export async function explore(target: string, log: Logger): Promise<ExploreResul
     const hidden = script ? hiddenSelectors(script) : [];
     if (hidden.length) await ctx.addInitScript(hideInit, hidden);
     const page = await ctx.newPage();
+    const badHide = await invalidSelectors(page, hidden);
+    if (badHide.length) throw new Error(`Ogiltig selektor i \`hide\`: ${badHide.join(", ")}. Inget hade dolts. Rätta manuset.`);
     // Samma förberedelse som vid inspelning, annars listas inloggningssidans element.
     if (script) {
       await runSetup({

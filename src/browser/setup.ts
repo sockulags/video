@@ -162,7 +162,7 @@ export async function invalidSelectors(page: Page, selectors: string[]): Promise
  */
 export function hideInit(selectors: string[]): void {
   const css = selectors
-    .map((s) => `${s} { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }\n${s} * { visibility: hidden !important; }`)
+    .map((s) => `:is(${s}) { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }\n:is(${s}) * { visibility: hidden !important; }`)
     .join("\n");
   try {
     const sheet = new CSSStyleSheet();
