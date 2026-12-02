@@ -1,0 +1,24 @@
+# Inloggning med vanliga handlingar utanför bild. Lösenordet kommer från en miljövariabel.
+url: http://127.0.0.1:4793/
+server:
+  command: node login-server.mjs 4793
+  url: http://127.0.0.1:4793/login
+  reuseExisting: false
+voice: { provider: none }
+preview: { gif: false }
+setup:
+  do:
+    - goto: /login
+    - type: "bertil"
+      into: "#user"
+    - typeSecret: AGENT_VIDEO_TEST_PASSWORD
+      into: "#password"
+    - click: "role=button[name='Logga in']"
+    - waitFor: "#who"
+hide: ["#dev-badge", "#finns-inte"]
+steps:
+  - say: "Videon börjar inloggad."
+    do:
+      - expect: "#who"
+        text: "Inloggad som bertil"
+      - expectNot: "#dev-badge"

@@ -282,9 +282,37 @@ export const ScriptSchema = z
         colorScheme: z.enum(["light", "dark"]).optional(),
         locale: z.string().optional(),
         storageState: z.string().optional().describe("Sökväg till Playwright storageState-fil (inloggad session)."),
+        ignoreHTTPSErrors: z
+          .boolean()
+          .optional()
+          .describe("Godta ogiltiga certifikat, t.ex. en lokal testinloggning på https med självsignerat certifikat."),
       })
       .strict()
       .optional(),
+    setup: z
+      .object({
+        module: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "JavaScript-modul (relativt manuset) vars default-export körs först: async ({ page, context, script, url, with, baseDir, fail }). För inloggning som behöver kod.",
+          ),
+        with: z.record(z.string(), z.unknown()).optional().describe("Värden som skickas till modulen, t.ex. vilken testanvändare som ska loggas in."),
+        do: z.array(ActionSchema).optional().describe("Handlingar som utförs efter modulen, i ordning."),
+      })
+      .strict()
+      .refine((s) => s.module !== undefined || (s.do !== undefined && s.do.length > 0), {
+        message: "`setup` måste ha `module` eller `do`.",
+      })
+      .optional()
+      .describe(
+        "Förberedelse som körs innan inspelningen börjar och inte syns i videon, t.ex. inloggning. Körs före `url` öppnas och listas i rapporten.",
+      ),
+    hide: z
+      .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+      .optional()
+      .describe("CSS-selektor(er) för element som aldrig ska synas i videon, t.ex. utvecklingsserverns märke. Listas i rapporten."),
     steps: z.array(StepSchema).min(1),
   })
   .strict();

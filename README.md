@@ -17,6 +17,8 @@ kommando och får en färdig `.mp4`:
 - Lugn kamera som zoomar in där det händer, valfri bakgrundsmusik som sänks under tal
 - Titelkort, markeringar, tangentbrickor, ritade rullgardinsmenyer, flikar, iframes,
   filuppladdning och hemliga värden (lösenord) som aldrig loggas
+- **Förberedelse utanför bild** (`setup`): logga in med en modul eller vanliga handlingar innan
+  inspelningen börjar, och **dölj** (`hide`) det som inte hör till appen
 - 1080p, H.264/AAC, normaliserad ljudnivå – spelas överallt
 
 Inget gränssnitt: allt sker via kommandoraden eller ett Node-API, med
@@ -106,6 +108,9 @@ Med `--json` skrivs resultatet som en JSON-rad på stdout (loggar går till stde
 ```json
 {"ok":true,"video":"C:\\...\\demo.mp4","srt":"...","duration":39.4,"width":1920,"height":1080,"steps":[...],"cues":[...]}
 ```
+
+Rapporten säger också vad som gjordes utanför bild (`setup`), vad som doldes (`hidden`) och om
+körningen själv startade appen (`server.started`).
 
 Avslutningskoder: `0` ok · `1` fel i manuset · `2` fel under inspelningen (t.ex. en selektor
 som inte hittas – en skärmbild sparas bredvid videon och felet listar klickbara element

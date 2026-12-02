@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, type Frame, type Page } from "playwright";
+import { hiddenSelectors, hideInit, invalidSelectors, runSetup } from "./browser/setup.js";
 import { loadScriptFile } from "./script/load.js";
 import type { Script } from "./script/schema.js";
 import { inspectDirFor, purgeStale } from "./util/cleanup.js";
@@ -126,14 +127,31 @@ export async function explore(target: string, log: Logger): Promise<ExploreResul
     .launch({ channel: script?.browser?.channel && script.browser.channel !== "chromium" ? script.browser.channel : undefined })
     .catch(() => (process.platform === "win32" ? chromium.launch({ channel: "msedge" }) : Promise.reject(new Error("Kunde inte starta webbläsaren. Kör `agent-video setup`."))));
   try {
-    if (script?.server) server = await startServer(script.server, baseDir, log);
+    if (script?.server) server = await startServer(script.server, baseDir, log, url);
     const ctx = await browser.newContext({
       viewport: script?.viewport ?? { width: 1280, height: 720 },
       locale: script?.browser?.locale ?? "sv-SE",
       colorScheme: script?.browser?.colorScheme ?? "light",
       storageState: script?.browser?.storageState ? path.resolve(baseDir, script.browser.storageState) : undefined,
+      ignoreHTTPSErrors: script?.browser?.ignoreHTTPSErrors,
     });
+    const hidden = script ? hiddenSelectors(script) : [];
+    if (hidden.length) await ctx.addInitScript(hideInit, hidden);
     const page = await ctx.newPage();
+    const badHide = await invalidSelectors(page, hidden);
+    if (badHide.length) throw new Error(`Ogiltig selektor i \`hide\`: ${badHide.join(", ")}. Inget hade dolts. Rätta manuset.`);
+    // Samma förberedelse som vid inspelning, annars listas inloggningssidans element.
+    if (script) {
+      await runSetup({
+        script: { ...script, url },
+        page,
+        context: ctx,
+        baseDir,
+        baseUrl: url,
+        viewport: script.viewport ?? { width: 1280, height: 720 },
+        log,
+      });
+    }
     await page.goto(url, { waitUntil: "load" });
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
     const dir = inspectDirFor(`explore:${url}`);

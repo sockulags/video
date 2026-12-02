@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { Director, PACES, VerificationError, describeAction, sleep, type CheckResult } from "./browser/director.js";
 import { overlayInit } from "./browser/overlay.js";
+import { SetupError, hiddenSelectors, hideInit, invalidSelectors, runSetup, type SetupReport } from "./browser/setup.js";
 import { ScreencastRecorder } from "./browser/recorder.js";
 import { addMusic, decodeToPcm, mix, writeWav, type PlacedClip } from "./render/audio.js";
 import { cameraFilter, planCamera, type CameraMove } from "./render/camera.js";
@@ -61,6 +62,12 @@ export interface RenderResult {
   /** `eval` kan ändra sidan osynligt – listas så att en granskare ser dem. */
   evals: { step: number; code: string }[];
   camera: CameraMove[];
+  /** Det som gjordes utanför bild innan inspelningen (`setup`). */
+  setup?: SetupReport;
+  /** Element som doldes i videon (`hide`). */
+  hidden?: string[];
+  /** Appen som spelades in: startad av den här körningen, eller en som redan svarade. */
+  server?: { url: string; started: boolean; cwd?: string };
 }
 
 export class RenderError extends Error {
@@ -154,7 +161,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
 
     // 2. Starta appen (valfritt) och webbläsaren.
     if (script.server) {
-      server = await startServer(script.server, opts.baseDir ?? ".", log).catch((err) => {
+      server = await startServer(script.server, opts.baseDir ?? ".", log, script.url).catch((err) => {
         throw new RenderError((err as Error).message);
       });
     }
@@ -165,20 +172,35 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       colorScheme: script.browser?.colorScheme ?? "light",
       locale: script.browser?.locale ?? voice.language,
       storageState: script.browser?.storageState ? path.resolve(opts.baseDir ?? ".", script.browser.storageState) : undefined,
+      ignoreHTTPSErrors: script.browser?.ignoreHTTPSErrors,
       reducedMotion: "no-preference",
     });
+    const hidden = hiddenSelectors(script);
+    if (hidden.length) await context.addInitScript(hideInit, hidden);
     await context.addInitScript(overlayInit, {
       cursorScale: script.cursor?.size ?? 1.2,
       clickColor: script.cursor?.clickColor ?? "#ff8a00",
       fontSize: subs.fontSize,
     });
     page = await context.newPage();
+    const badHide = await invalidSelectors(page, hidden);
+    if (badHide.length) throw new RenderError(`Ogiltig selektor i \`hide\`: ${badHide.join(", ")}. Inget hade dolts. Rätta manuset.`);
     // En `url` utan protokoll tolkas som en lokal fil relativt manuset.
     const baseUrl =
       script.url && !/^[a-z][a-z0-9+.-]*:/i.test(script.url)
         ? pathToFileURL(path.resolve(opts.baseDir ?? ".", script.url)).toString()
         : script.url;
     if (baseUrl) script = { ...script, url: baseUrl };
+
+    // Förberedelse utanför bild (t.ex. inloggning) – före `url` öppnas och före inspelningen.
+    const prepared = await runSetup({ script, page, context, baseDir: opts.baseDir ?? ".", baseUrl: script.url, viewport, log }).catch(
+      async (err) => {
+        if (!(err instanceof SetupError)) throw err;
+        const shot = `${stem}.fel-steg0.png`;
+        await page?.screenshot({ path: shot }).catch(() => {});
+        throw new RenderError(err.message, 0, shot);
+      },
+    );
     let recorder: ScreencastRecorder | undefined;
     const director = new Director({
       page,
@@ -193,6 +215,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
         await recorder?.switchPage(p);
       },
     });
+    for (const s of prepared?.secrets ?? []) director.secrets.add(s);
     if (script.url) {
       log(`Öppnar ${script.url}`);
       await director.goto(script.url).catch((err) => {
@@ -406,6 +429,9 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
         end: +m.end.toFixed(3),
         to: { x: Math.round(m.to.x), y: Math.round(m.to.y), w: Math.round(m.to.w), h: Math.round(m.to.h) },
       })),
+      setup: prepared?.report,
+      hidden: hidden.length ? hidden : undefined,
+      server: script.server && server ? { url: script.server.url, started: server.started, cwd: server.cwd } : undefined,
     };
     // Maskera hemliga värden (typeSecret) överallt i rapporten.
     const safe = JSON.parse(director.redact(JSON.stringify(result))) as RenderResult;

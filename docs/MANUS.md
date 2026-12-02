@@ -11,6 +11,11 @@ server:                                    # valfritt: starta appen åt dig
   command: npm run dev
   url: http://localhost:5173
   cwd: ..                                  # relativt manusfilen
+  reuseExisting: false                     # vägra spela in en app som redan svarar
+setup:                                     # valfritt: körs utanför bild före inspelningen
+  module: login.mjs
+  with: { user: admin-1 }
+hide: "nextjs-portal"                      # element som aldrig ska synas i videon
 viewport: { width: 1280, height: 720 }     # CSS-pixlar (standard)
 scale: 1.5                                 # 1280x720 × 1.5 = 1920x1080-video (standard)
 fps: 30
@@ -42,11 +47,71 @@ browser:
   channel: chromium                        # chromium | msedge | chrome
   colorScheme: light
   storageState: auth.json                  # inloggad session (Playwright storageState)
+  ignoreHTTPSErrors: true                  # godta t.ex. en lokal testinloggning med självsignerat certifikat
 steps:
   - say: "Det här sägs av rösten och visas som undertext."
     do:
       - click: "role=button[name='Exportera']"
 ```
+
+## Förberedelse utanför bild
+
+`setup` körs efter att appen har startat och innan `url` öppnas. Ingenting av det spelas in,
+så videon börjar till exempel redan inloggad. Det finns två former, och de går att kombinera
+(modulen körs först):
+
+```yaml
+setup:
+  module: login.mjs            # relativt manuset
+  with: { user: admin-1 }      # skickas till modulen
+  do:                          # vanliga handlingar, samma som i ett steg
+    - goto: /login
+    - type: "anna"
+      into: "#user"
+    - typeSecret: APP_PASSWORD
+      into: "#password"
+    - click: "role=button[name='Logga in']"
+    - waitFor: "text=Välkommen"
+```
+
+Modulen har en default-export som får sidan och manuset:
+
+```js
+export default async function ({ page, context, script, url, with: values, baseDir, fail, secret }) {
+  secret(process.env.APP_PASSWORD);            // maskeras i fel och rapport
+  await page.goto(new URL("/login", url).toString());
+  // … logga in …
+  if (!ok) fail("Inloggningen kom inte tillbaka till appen.");
+}
+```
+
+- Misslyckas förberedelsen avbryts körningen med **kod 2** och en skärmbild. Det är inget
+  verifieringsfel: appen har inte motbevisat något påstående, den gick bara inte att förbereda.
+- Kontroller (`expect`) i `setup` väntar och avbryter som vanligt, men räknas inte som bevis
+  och ger ingen bricka.
+- Rapporten (`video.json` → `setup`) listar modulen och handlingarna, eftersom de ändrar
+  läget utan att det syns. Hemliga värden maskeras.
+- `explore` och `--preview` kör samma förberedelse.
+
+## Dölj element
+
+`hide` tar en CSS-selektor eller en lista. Elementen döljs på varje sida och efter varje
+navigering, även i nya flikar. Använd det för sådant som inte hör till appen, till exempel
+utvecklingsserverns märke. Elementets barn döljs också, även om de sätter sin egen synlighet.
+Ett dolt element räknas som osynligt av `expect`, så dölj aldrig något som ett påstående
+handlar om. En selektor som webbläsaren inte kan tolka avbryter körningen (kod 2) i stället för
+att hoppas över. Rapporten listar det som doldes under `hidden`.
+
+## Vilken app spelades in?
+
+`server.reuseExisting` är `true` som standard: svarar något redan på adressen spelas det in.
+Det är bekvämt, men appen kan då vara en annan utcheckning än den du har ändrat. Sätt
+`reuseExisting: false` när videon ska vara ett bevis. Då startar körningen alltid appen
+själv. Den avbryter (kod 2) om något redan lyssnar på porten i `server.url` eller `url`, även
+en app som svarar långsamt eller med fel. Välj då en annan port, och stäng aldrig en app som du
+inte själv har startat. Rapporten säger vilket det blev: `server.started` är `true` när
+körningen startade appen, och `server.cwd` är katalogen som kommandot kördes i. Kontrollera
+att det är utcheckningen med din ändring.
 
 ## Steg
 
