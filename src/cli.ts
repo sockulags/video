@@ -288,7 +288,7 @@ async function cmdSetup(voice: string, skipBrowser: boolean) {
   const browser = await browserStatus();
   if (!skipBrowser && !browser.chromium) {
     log("Installerar Chromium för Playwright…");
-    const cli = require.resolve("playwright/cli.js");
+    const cli = path.join(path.dirname(require.resolve("playwright/package.json")), "cli.js");
     await run(process.execPath, [cli, "install", "chromium"]).catch((err) => {
       if (process.platform === "win32") log(`Kunde inte installera Chromium (${(err as Error).message.split("\n")[0]}). Microsoft Edge används istället.`);
       else throw err;

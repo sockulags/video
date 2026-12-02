@@ -19,6 +19,17 @@ voice:
   provider: piper                          # piper | azure | windows | none
   voice: sv_SE-alma-medium
   speed: 1.0                               # 0.9 = lite lugnare
+camera:
+  zoom: auto                               # auto | off – lugn inzoomning där det händer
+  maxZoom: 1.5
+music:
+  file: musik.mp3                          # valfritt: sänks automatiskt under tal
+  volume: 0.18
+preview:
+  gif: true                                # GIF-förhandsvisning (standard)
+  width: 800
+  fps: 12
+  maxMB: 10
 subtitles:
   burnIn: true                             # inbrända undertexter (standard)
   embed: true                              # valbart undertextspår i mp4 (standard)
@@ -48,6 +59,7 @@ Varje steg har en replik och/eller handlingar:
 | `do`      | Lista med handlingar som utförs i ordning. |
 | `timing`  | `with` (standard): tal och handlingar startar samtidigt – pekaren börjar röra sig strax efter att rösten börjat. `after`: säg först, gör sedan ("Nu ska vi klicka på Spara."). `before`: gör först, berätta sedan om resultatet ("Som du ser sparades filen."). |
 | `pause`   | Extra paus i sekunder efter steget. |
+| `camera`  | `wide` visar hela fönstret i detta steg (standard `auto`). |
 
 **Takten sköts automatiskt.** Talet syntetiseras innan inspelningen börjar, så
 tjänsten vet exakt hur lång varje replik är. Ett steg varar tills både repliken
@@ -68,11 +80,37 @@ och handlingarna är klara, plus en kort paus. Du behöver alltså inte lägga i
 | `check` / `uncheck` | `- check: "#villkor"` | Kryssar i/ur – klickar bara om det behövs. |
 | `scroll` | `- scroll: "#prisplaner"` eller `- scroll: { y: 600 }` | Mjukscrollar till ett element, eller relativt (i den scrollbara yta pekaren står över). |
 | `highlight` | `- highlight: ".total"`<br>`  label: "Summa"`<br>`  duration: 2` | Ritar en markering med valfri etikett och tonar ner resten. |
+| `typeSecret` | `- typeSecret: APP_PASSWORD`<br>`  into: "#losenord"` | Skriver värdet av en miljövariabel. Värdet maskeras (•••) i rapport, loggar och felmeddelanden. I ett lösenordsfält syns prickar; i ett vanligt fält fylls värdet i direkt. |
+| `upload` | `- upload: "input[type=file]"`<br>`  files: [bild.png]`<br>`  target: "role=button[name='Välj fil']"` | Laddar upp filer (relativt manuset). Pekaren klickar på `target` om filfältet är dolt. |
+| `closeTab` | `- closeTab: true` | Stänger aktuell flik och går tillbaka. (Nya flikar som öppnas av en handling följs automatiskt.) |
 | `wait` | `- wait: 1.5` | Väntar (sekunder). |
+| `waitForAnimations` | `- waitForAnimations: true` | Väntar tills animationer är klara (görs även automatiskt efter klick). |
 | `waitFor` | `- waitFor: "text=Sparat"` | Väntar tills ett element syns (t.ex. efter en laddning). `timeout` i sekunder. |
 | `waitForUrl` | `- waitForUrl: "/klart"` | Väntar tills URL:en innehåller texten. |
 | `card` | `- card: "Ny funktion"`<br>`  subtitle: "Version 2.3"` | Helskärms titelkort. Ligger det först i videon börjar videon direkt på kortet. |
 | `eval` | `- eval: "localStorage.clear()"` | Kör JavaScript i sidan (syns inte). Nödutgång för att t.ex. återställa testdata. |
+
+## Kontroller – det som gör videon till ett bevis
+
+Kontroller väntar (standard upp till 10 s) tills villkoret uppfylls. Uppfylls det inte
+**avbryts inspelningen med kod 4**, en skärmbild sparas och ingen video skapas. När
+kontrollen går igenom visas en grön bricka ("✓ …") i videon och en grön ram runt elementet.
+
+| Kontroll | Exempel | Godkänd när |
+|----------|---------|-------------|
+| `expect` | `- expect: "#todos li:first-child"`<br>`  text: "Köpa mjölk"` | Minst ett synligt element matchar (och innehåller `text`). |
+| | `  count: 3` | Exakt så många synliga element matchar. |
+| | `  value: "Anna"` | Fältets värde är exakt detta. |
+| | `  checked: true` | Kryssrutan är ikryssad. |
+| `expectNot` | `- expectNot: "text=Felmeddelande"` | Inget synligt element matchar. |
+| `expectUrl` | `- expectUrl: "/kvitto"` | URL:en innehåller texten. |
+
+Gemensamma fält: `label` (text i brickan), `show: false` (verifiera utan att visa),
+`timeout` (sekunder). "Synligt" betyder att elementet är renderat och inte dolt – även
+om det är utscrollat ur bild.
+
+Alla kontroller listas i rapporten (`video.json` → `checks`). `eval`-handlingar listas
+under `evals`, eftersom de kan ändra sidan utan att det syns.
 
 ## Selektorer
 
@@ -83,7 +121,11 @@ Alla [Playwright-selektorer](https://playwright.dev/docs/other-locators) fungera
 3. `#spara`, `.klass` – CSS
 4. `text=Spara` – synlig text (kan matcha flera element)
 
-En selektor måste matcha **exakt ett** element. Om den inte hittar något listar
+Element i en iframe nås med ` >>> `: `"iframe#betalning >>> role=button[name='Betala']"`.
+
+Kör `agent-video explore <url>` för att få en lista med färdiga selektorer för sidan.
+
+En selektor i en handling måste matcha **exakt ett** element. Om den inte hittar något listar
 felmeddelandet de klickbara element som faktiskt finns på sidan, med färdiga
 selektorer att välja bland.
 
@@ -103,4 +145,29 @@ selektorer att välja bland.
 | `video.mp4` | H.264 + AAC, 1080p30, normaliserat ljud (-16 LUFS), inbrända undertexter och ett valbart svenskt undertextspår. Spelas direkt i webbläsare, Teams, Slack och PowerPoint. |
 | `video.srt` / `video.vtt` | Undertexter som separata filer. |
 | `video.jpg` | Omslagsbild. |
-| `video.json` | Tidslinje: start/slut för varje steg och varje undertext. Bra för att kontrollera resultatet utan att titta på videon. |
+| `video.gif` | Förhandsvisning (800 px, 12 fps, under 10 MB) – för PR-beskrivningar och chatt. |
+| `video.json` | Tidslinje (steg, undertexter, kamerarörelser), godkända kontroller och använda `eval`. |
+
+## Granskning och städning
+
+```
+agent-video inspect video.mp4 [--detail]   # bilder per steg ur den färdiga videon
+agent-video clean video.mp4                # tar bort granskningsbilder och felskärmbilder
+agent-video clean preview.mp4 --outputs    # tar även bort videofilerna (provkörningar)
+agent-video clean --all [--tts-cache]      # alla tillfälliga filer
+```
+
+Tillfälliga filer hamnar i systemets temp-katalog och rensas även automatiskt: arbetskataloger
+från avbrutna körningar efter 6 h, granskningsbilder efter 24 h, och röstcachen hålls under
+500 MB (klipp som inte använts på 30 dagar tas bort).
+
+## Kameran
+
+Kameran zoomar mjukt in på det som händer, men är medvetet återhållsam:
+
+- Efterföljande steg som ryms i samma vy blir en scen med **en** rörelse. Kameran följer aldrig pekaren.
+- Den zoomar bara när det som händer är litet, och högst 1,5×.
+- Titelkort och steg med `camera: wide` visar helbild.
+- Övergångarna tar 1,2 s, och kameran står still minst 1,6 s mellan rörelser.
+
+Undertexter och verifieringsbrickor ligger utanför kameran och syns alltid.

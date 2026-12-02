@@ -9,7 +9,14 @@ kommando och får en färdig `.mp4`:
 - **Undertexter** – inbrända i bilden, som valbart spår i mp4, och som `.srt`/`.vtt`
 - **Behaglig takt**: talet syntetiseras först, så varje steg får exakt den tid
   repliken behöver – pekaren rör sig medan rösten berättar
-- Titelkort, markeringar med etiketter, tangentbrickor och ritade rullgardinsmenyer
+- **Verifiering**: kontroller (`expect`) i manuset – stämmer inte appen med påståendet
+  avbryts inspelningen. Godkända kontroller visas som gröna brickor i videon
+- **Granskning**: `inspect` tar ut bilder per steg så att agenten kan kontrollera att
+  videon visar det den påstår – och `clean` städar efteråt
+- **GIF-förhandsvisning** under 10 MB, för PR:er och chatt
+- Lugn kamera som zoomar in där det händer, valfri bakgrundsmusik som sänks under tal
+- Titelkort, markeringar, tangentbrickor, ritade rullgardinsmenyer, flikar, iframes,
+  filuppladdning och hemliga värden (lösenord) som aldrig loggas
 - 1080p, H.264/AAC, normaliserad ljudnivå – spelas överallt
 
 Inget gränssnitt: allt sker via kommandoraden eller ett Node-API, med
@@ -40,9 +47,12 @@ Fungerar likadant på macOS och Linux (data hamnar i `~/.cache/agent-video`).
 
 ```powershell
 agent-video init demo.yaml                      # exempelmanus att utgå från
+agent-video explore http://localhost:5173       # vilka element finns, med selektorer
 agent-video validate demo.yaml                  # kontrollera manuset
 agent-video render demo.yaml --preview          # snabb provkörning utan röst
-agent-video render demo.yaml -o demo.mp4        # den riktiga videon
+agent-video render demo.yaml -o demo.mp4        # den riktiga videon (+ demo.gif)
+agent-video inspect demo.mp4                    # bilder per steg att granska
+agent-video clean demo.mp4                      # städa granskningsbilderna
 ```
 
 Prova med den medföljande demoappen:
@@ -74,6 +84,9 @@ steps:
   - say: "Klicka på Klara för att bara se färdiga uppgifter."
     do:
       - click: "role=button[name='Klara']"
+      - expect: ".todo-list li"          # kontroll – avbryter om den inte stämmer
+        count: 2
+        label: "Bara de klara visas"
 ```
 
 Fullständig referens: **[docs/MANUS.md](docs/MANUS.md)**.
@@ -83,6 +96,7 @@ Fullständig referens: **[docs/MANUS.md](docs/MANUS.md)**.
 | Fil | Innehåll |
 |-----|----------|
 | `demo.mp4` | Videon (1920×1080, 30 fps, H.264/AAC, svenskt undertextspår) |
+| `demo.gif` | Förhandsvisning för PR:er och chatt (under 10 MB) |
 | `demo.srt`, `demo.vtt` | Undertexter |
 | `demo.jpg` | Omslagsbild |
 | `demo.json` | Tidslinje för steg och undertexter |
@@ -95,7 +109,8 @@ Med `--json` skrivs resultatet som en JSON-rad på stdout (loggar går till stde
 
 Avslutningskoder: `0` ok · `1` fel i manuset · `2` fel under inspelningen (t.ex. en selektor
 som inte hittas – en skärmbild sparas bredvid videon och felet listar klickbara element
-på sidan) · `3` något är inte installerat.
+på sidan) · `3` något är inte installerat · `4` en kontroll misslyckades (appen gör inte det
+manuset påstår).
 
 ## Röster
 
@@ -146,8 +161,12 @@ const result = await render(script, { out: "demo.mp4", baseDir: "." });
    startade under inspelningen; undertexterna renderas av Chromium som
    genomskinliga bilder och läggs ovanpå; ffmpeg kodar till H.264/AAC.
 
+4. **Kamera, brickor och GIF.** Kameran planeras i efterhand utifrån var saker hände
+   (se docs/MANUS.md) och utförs med ffmpeg. Undertexter och verifieringsbrickor
+   läggs ovanpå efter kameran. Sist skapas en GIF med egen färgpalett.
+
 Synken mellan bild, röst och undertext är verifierad i testerna till inom en
-bildruta (33 ms).
+bildruta (33 ms). CI kör allt på både Windows och Linux.
 
 ## Utveckling
 
@@ -160,6 +179,6 @@ npm test          # enhetstester + integrationstester (kräver Chromium och ffmp
 ## Exempel
 
 [`examples/demo-app/output/demo.mp4`](examples/demo-app/output/demo.mp4) är renderad från
-[`examples/demo-app/demo.yaml`](examples/demo-app/demo.yaml) med standardinställningarna.
+[`examples/demo-app/demo.yaml`](examples/demo-app/demo.yaml) med standardinställningarna – 41 sekunder, fem godkända kontroller.
 
-![Omslagsbild](examples/demo-app/output/demo.jpg)
+![Förhandsvisning](examples/demo-app/output/demo.gif)

@@ -1,45 +1,45 @@
 1
-00:00:00,917 --> 00:00:01,936
+00:00:00,909 --> 00:00:01,928
 Välkommen!
 
 2
-00:00:01,936 --> 00:00:06,116
+00:00:01,928 --> 00:00:06,108
 I den här korta guiden visar vi hur
 du håller koll på dina uppgifter.
 
 3
-00:00:06,718 --> 00:00:10,190
+00:00:06,710 --> 00:00:10,183
 Överst finns ett fält där du
 skriver in en ny uppgift.
 
 4
-00:00:10,791 --> 00:00:13,849
+00:00:10,785 --> 00:00:13,842
 Vi skriver Köpa mjölk,
 och klickar på Lägg till.
 
 5
-00:00:15,392 --> 00:00:20,154
+00:00:15,569 --> 00:00:20,331
 Uppgiften hamnar direkt överst i listan,
 och räknaren längst ner uppdateras.
 
 6
-00:00:20,756 --> 00:00:23,571
+00:00:20,933 --> 00:00:23,749
 När något är gjort bockar du bara av det.
 
 7
-00:00:24,173 --> 00:00:28,333
+00:00:24,721 --> 00:00:28,881
 Med filtren kan du till exempel visa
 enbart de uppgifter som är klara.
 
 8
-00:00:28,934 --> 00:00:32,042
+00:00:29,567 --> 00:00:32,675
 Under Inställningar kan
 du byta till mörkt tema.
 
 9
-00:00:34,506 --> 00:00:35,241
+00:00:36,094 --> 00:00:36,829
 Klart!
 
 10
-00:00:35,241 --> 00:00:38,247
+00:00:36,829 --> 00:00:39,835
 Nu vet du allt du behöver för att komma igång.

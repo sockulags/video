@@ -638,7 +638,17 @@ export class Director {
     let box: Box | null = null;
     if (items[0]) {
       await this.scrollIntoView(items[0]).catch(() => {});
-      box = await items[0].boundingBox().catch(() => null);
+      // Med `count` ramas alla träffar in (om de ryms), annars bara den första.
+      const boxes = (await Promise.all((a.count !== undefined ? items.slice(0, 12) : items.slice(0, 1)).map((l) => l.boundingBox().catch(() => null)))).filter(
+        (b): b is Box => !!b,
+      );
+      if (boxes.length) {
+        const x1 = Math.min(...boxes.map((b) => b.x));
+        const y1 = Math.min(...boxes.map((b) => b.y));
+        const x2 = Math.max(...boxes.map((b) => b.x + b.width));
+        const y2 = Math.max(...boxes.map((b) => b.y + b.height));
+        box = { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+      }
     }
     const auto =
       a.text !== undefined ? `Syns: ${a.text}` : a.value !== undefined ? `Värde: ${a.value}` : a.count !== undefined ? `${a.count} st` : a.checked !== undefined ? (a.checked ? "Ikryssad" : "Inte ikryssad") : "Syns";

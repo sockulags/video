@@ -1,35 +1,52 @@
 ---
 name: agent-video
-description: Spela in en narrerad demovideo (mp4 med muspekare, klickeffekter, svensk berättarröst och undertexter) av en webbapp – som bevis på en ny feature eller som användarguide. Använd när användaren vill ha en video, demo, screencast eller guide av något som byggts.
+description: Spela in och verifiera en narrerad demovideo (mp4 + GIF, med muspekare, klickeffekter, svensk berättarröst, undertexter och verifierade kontroller) av en webbapp – som bevis på att en ny feature fungerar eller som användarguide. Använd när användaren vill ha en video, demo, screencast, GIF eller guide av något som byggts, eller ett visuellt bevis på att något fungerar.
 ---
 
-# Demovideo med agent-video
+# Videoverifiering med agent-video
 
-`agent-video` spelar in en webbapp utifrån ett YAML-manus och levererar en färdig
-`.mp4` med synlig muspekare, klickeffekter, svensk text-till-tal och undertexter.
-Takten sköts automatiskt: varje steg varar tills repliken är uppläst.
+`agent-video` spelar in en webbapp utifrån ett YAML-manus och levererar `.mp4` och `.gif`
+med muspekare, klickeffekter, svensk röst och undertexter. **Kontroller (`expect`) i
+manuset gör videon till ett bevis**: stämmer inte appens beteende med det manuset påstår
+avbryts inspelningen (avslutningskod 4) och ingen video skapas.
 
-## Arbetsgång
+## Arbetsgång – följ alla steg
 
-1. **Kontrollera installationen** (en gång per dator):
-   `agent-video doctor` – om något saknas: `agent-video setup`.
-2. **Ta reda på vad som ska visas.** Läs koden/ändringen. Planera 4–10 steg som
-   berättar en historia: vad är nytt → hur används det → vilket resultat ger det.
-3. **Se till att appen kan nås**: använd `server:` i manuset (startar t.ex.
-   `npm run dev` och stänger den efteråt) eller en redan körande URL.
-4. **Skriv manuset** (t.ex. `demo/feature.yaml`). Referens: `docs/MANUS.md` i
-   agent-video-repot, eller `agent-video schema` för JSON Schema.
-5. **Validera**: `agent-video validate demo/feature.yaml --json`
-6. **Provkör snabbt** (ingen röst, lägre upplösning):
+1. **Installation** (en gång per dator): `agent-video doctor` → vid behov `agent-video setup`.
+
+2. **Förstå vad som ska bevisas.** Läs ändringen. Formulera 2–5 påståenden som videon ska
+   visa ("en ny uppgift hamnar överst", "räknaren ökar"). Varje påstående blir en `expect`.
+
+3. **Utforska appen**: `agent-video explore <url eller manus.yaml>` listar klickbara element
+   med färdiga selektorer och tar en skärmbild (titta på den). Använd dessa selektorer.
+
+4. **Skriv manuset** (t.ex. `demo/feature.yaml`, se mall nedan). Validera:
+   `agent-video validate demo/feature.yaml --json`
+
+5. **Provkör snabbt** (ingen röst, 720p, ingen GIF behövs):
    `agent-video render demo/feature.yaml --preview --json -o demo/preview.mp4`
-   Rätta selektorer tills den går igenom. Vid fel (kod 2) listar felet de
-   klickbara element som finns på sidan, och en skärmbild sparas.
-7. **Rendera på riktigt**:
-   `agent-video render demo/feature.yaml --json -o demo/feature.mp4`
-8. **Granska**: läs `demo/feature.json` (steg och undertexter med tider) och titta
-   på omslagsbilden `demo/feature.jpg`. Kontrollera att varje steg visar det
-   repliken påstår.
-9. **Leverera** sökvägen till `.mp4` (och `.srt`) till användaren.
+   - Kod 2: en handling misslyckades. Felet listar klickbara element – rätta selektorn.
+   - Kod 4: en kontroll misslyckades. **Appen gör inte det du påstår.** Undersök och rätta
+     appen (eller påståendet om det var fel) – sänk aldrig kontrollen för att få grönt.
+   - Städa provkörningen: `agent-video clean demo/preview.mp4 --outputs`
+
+6. **Rendera på riktigt**: `agent-video render demo/feature.yaml --json -o demo/feature.mp4`
+
+7. **Granska bilderna – obligatoriskt.** `agent-video inspect demo/feature.mp4`
+   (lägg till `--detail` för fler bilder per steg). Öppna översiktsbilden och varje stegs
+   bild och kontrollera för VARJE steg:
+   - Visar bilden det repliken säger? (rätt sida, rätt data, rätt resultat)
+   - Är det viktiga synligt i bild – inte bortklippt av kamerans zoom eller dolt av undertexten?
+   - Syns felmeddelanden, laddningssnurror, tomma listor eller testdata som inte borde synas?
+   - Syns några personuppgifter eller hemligheter? Då får videon inte levereras.
+   Hittar du fel: rätta manus eller app och gör om från steg 6.
+
+8. **Städa granskningsbilderna**: `agent-video clean demo/feature.mp4`
+   (tar bort bilder och felskärmbilder; videon, GIF:en och undertexterna behålls).
+
+9. **Leverera** `demo/feature.mp4` och `demo/feature.gif` (GIF:en passar i PR-beskrivningar
+   och chatt, under 10 MB). Nämn vilka kontroller som gick igenom (står i `demo/feature.json`).
+   Nämn också om `eval` användes (listas i rapporten) – den ändrar sidan utan att det syns.
 
 ## Manusmall
 
@@ -48,31 +65,38 @@ steps:
 
   - say: "<Förklara vad som görs och varför.>"
     do:
+      - type: "<text>"
+        into: "role=textbox[name='<fält>']"
       - click: "role=button[name='<Knapptext>']"
 
   - say: "<Beskriv resultatet.>"
-    timing: before           # gör först, berätta sedan
     do:
-      - waitFor: "text=<Något som visar resultatet>"
-      - highlight: "<selektor för resultatet>"
-        label: "<kort etikett>"
+      - expect: "<selektor för resultatet>"
+        text: "<det som ska stå där>"
+        label: "<kort text i den gröna brickan>"
 ```
 
-Handlingar: `goto`, `click` (`double`, `button`), `hover`, `moveTo`, `type` (+ `into`),
-`press`, `select` (+ `option`), `check`, `uncheck`, `scroll`, `highlight` (+ `label`,
-`duration`), `wait`, `waitFor`, `waitForUrl`, `card` (+ `subtitle`), `eval`.
+## Handlingar
 
-## Riktlinjer för en bra video
+Interaktion: `goto`, `click` (`double`, `button`), `hover`, `moveTo`, `type` (+ `into`),
+`typeSecret` (miljövariabel, + `into`), `press`, `select` (+ `option`), `check`, `uncheck`,
+`upload` (+ `files`, `target`), `scroll`, `closeTab`.
+Kontroller: `expect` (+ `text`, `count`, `value`, `checked`), `expectNot`, `expectUrl`.
+Visning: `highlight` (+ `label`), `card` (+ `subtitle`).
+Väntan: `wait`, `waitFor`, `waitForUrl`, `waitForAnimations`. Nödutgång: `eval`.
 
-- **Repliker**: korta, talspråkliga meningar på svenska. Säg *varför*, inte bara *vad*.
-  Max cirka två meningar per steg. Förkortningar som "t.ex." uttalas automatiskt rätt.
-- **Ett steg = en sak.** Låt rösten och handlingen höra ihop ("Vi klickar på Spara" +
-  `click` på Spara).
-- **Visa resultatet**: avsluta med `highlight` eller `waitFor` på det som ändrades.
-- **Selektorer**: föredra `role=button[name="…"]`, sedan `[data-testid=…]`, sedan CSS.
-  De måste matcha exakt ett element.
-- **Testdata**: börja från ett känt läge (`eval: "localStorage.clear()"` + `goto`, eller
-  ett seedat konto via `browser.storageState`). Visa aldrig riktiga personuppgifter
-  eller hemligheter i videon.
-- **Längd**: 30–90 sekunder för en feature, upp till några minuter för en guide.
-- Använd `pace: slow` för guider till ovana användare.
+Element i iframes: `"iframe#betalning >>> role=button[name='Betala']"`.
+Länkar som öppnar ny flik följs automatiskt; `closeTab: true` går tillbaka.
+
+## Riktlinjer
+
+- **Varje påstående i en replik ska ha en `expect`** i samma eller nästa steg.
+- **Repliker**: korta, talspråkliga meningar på svenska, max cirka två per steg. Säg *varför*.
+- **Selektorer**: använd dem `explore` föreslår. `role=…[name=…]` före `#id` före `text=`.
+- **Testdata**: börja från ett känt läge (seedad databas, `storageState` för inloggning,
+  `typeSecret` för lösenord). Visa aldrig riktiga personuppgifter.
+- **Kameran** zoomar lugnt in när det som händer är litet. Använd `camera: wide` på ett steg
+  om översikten är viktig där, eller `camera: { zoom: off }` för hela videon.
+- **Längd**: 30–90 sekunder för en feature. Använd `pace: slow` för guider till ovana användare.
+- **Städa alltid** efter dig: `agent-video clean <video>` efter granskning och
+  `--outputs` för provkörningar. Tillfälliga filer rensas annars automatiskt efter 24 h.
