@@ -26,6 +26,7 @@ async function isUp(url: string): Promise<boolean> {
 
 export interface RunningServer {
   stop(): Promise<void>;
+  /** true när den här körningen startade appen, false när en app som redan svarade återanvändes. */
   started: boolean;
 }
 
@@ -37,6 +38,11 @@ export async function startServer(cfg: ServerConfig, baseDir: string, log: Logge
   if ((cfg.reuseExisting ?? true) && (await isUp(cfg.url))) {
     log(`Servern på ${cfg.url} körs redan – återanvänder den.`);
     return { started: false, stop: async () => {} };
+  }
+  if (cfg.reuseExisting === false && (await isUp(cfg.url))) {
+    throw new Error(
+      `Något svarar redan på ${cfg.url}, och \`server.reuseExisting\` är false. Stäng den appen, eller välj en annan port i \`server.command\` och \`url\`. En app som den här körningen inte har startat kan vara en annan utcheckning.`,
+    );
   }
   const cwd = path.resolve(baseDir, cfg.cwd ?? ".");
   log(`Startar server: ${cfg.command} (i ${cwd})`);

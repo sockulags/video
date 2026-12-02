@@ -1,0 +1,20 @@
+# En förberedelse som MÅSTE misslyckas: fel lösenord, så appen visar aldrig startsidan.
+url: http://127.0.0.1:4794/
+server:
+  command: node login-server.mjs 4794
+  url: http://127.0.0.1:4794/login
+  reuseExisting: false
+voice: { provider: none }
+preview: { gif: false }
+setup:
+  do:
+    - goto: /login
+    - type: "cesar"
+      into: "#user"
+    - type: "fel"
+      into: "#password"
+    - click: "role=button[name='Logga in']"
+    - waitFor: "#who"
+      timeout: 2
+steps:
+  - say: "Hit kommer vi aldrig."

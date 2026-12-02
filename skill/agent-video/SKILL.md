@@ -57,6 +57,10 @@ server:                      # ta bort om appen redan körs
   command: npm run dev
   url: http://localhost:5173
   cwd: ..                    # relativt manusfilen
+  reuseExisting: false       # videon är ett bevis: spela aldrig in en app du inte startade
+setup:                       # ta bort om appen saknar inloggning
+  module: login.mjs          # körs utanför bild, se docs/MANUS.md
+hide: "<selektor>"           # t.ex. utvecklingsserverns märke – ta bort om inget ska döljas
 steps:
   - do:
       - card: "<Funktionens namn>"
@@ -93,8 +97,12 @@ Länkar som öppnar ny flik följs automatiskt; `closeTab: true` går tillbaka.
 - **Varje påstående i en replik ska ha en `expect`** i samma eller nästa steg.
 - **Repliker**: korta, talspråkliga meningar på svenska, max cirka två per steg. Säg *varför*.
 - **Selektorer**: använd dem `explore` föreslår. `role=…[name=…]` före `#id` före `text=`.
-- **Testdata**: börja från ett känt läge (seedad databas, `storageState` för inloggning,
-  `typeSecret` för lösenord). Visa aldrig riktiga personuppgifter.
+- **Testdata**: börja från ett känt läge (seedad databas, `setup` eller `storageState` för
+  inloggning, `typeSecret` för lösenord). Visa aldrig riktiga personuppgifter.
+- **Inloggning hör hemma i `setup`**, inte i stegen: den körs utanför bild och videon börjar
+  inloggad. Nämn i leveransen vad `setup` gjorde och vad `hide` dolde (står i rapporten).
+- **Rätt app**: med `reuseExisting: false` startar körningen appen själv. Står det
+  `"started": false` under `server` i rapporten är videon inget bevis för din ändring.
 - **Kameran** zoomar lugnt in när det som händer är litet. Använd `camera: wide` på ett steg
   om översikten är viktig där, eller `camera: { zoom: off }` för hela videon.
 - **Längd**: 30–90 sekunder för en feature. Använd `pace: slow` för guider till ovana användare.

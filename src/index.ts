@@ -6,5 +6,6 @@ export { setupPiper, piperStatus, DEFAULT_PIPER_VOICE } from "./tts/piper.js";
 export type { Cue } from "./render/subtitles.js";
 export { inspect, type InspectResult } from "./inspect.js";
 export { explore, collectInteractive, type ExploreResult } from "./explore.js";
+export { SetupError, type SetupModuleInput, type SetupReport } from "./browser/setup.js";
 export { cleanVideo, cleanAll, purgeStale } from "./util/cleanup.js";
 export { planCamera } from "./render/camera.js";
