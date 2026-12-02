@@ -67,7 +67,7 @@ export interface RenderResult {
   /** Element som doldes i videon (`hide`). */
   hidden?: string[];
   /** Appen som spelades in: startad av den här körningen, eller en som redan svarade. */
-  server?: { url: string; started: boolean };
+  server?: { url: string; started: boolean; cwd?: string };
 }
 
 export class RenderError extends Error {
@@ -431,7 +431,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
       })),
       setup: prepared?.report,
       hidden: hidden.length ? hidden : undefined,
-      server: script.server && server ? { url: script.server.url, started: server.started } : undefined,
+      server: script.server && server ? { url: script.server.url, started: server.started, cwd: server.cwd } : undefined,
     };
     // Maskera hemliga värden (typeSecret) överallt i rapporten.
     const safe = JSON.parse(director.redact(JSON.stringify(result))) as RenderResult;

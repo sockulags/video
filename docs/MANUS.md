@@ -110,7 +110,8 @@ Det är bekvämt, men appen kan då vara en annan utcheckning än den du har än
 själv. Den avbryter (kod 2) om något redan lyssnar på porten i `server.url` eller `url`, även
 en app som svarar långsamt eller med fel. Välj då en annan port, och stäng aldrig en app som du
 inte själv har startat. Rapporten säger vilket det blev: `server.started` är `true` när
-körningen startade appen.
+körningen startade appen, och `server.cwd` är katalogen som kommandot kördes i. Kontrollera
+att det är utcheckningen med din ändring.
 
 ## Steg
 

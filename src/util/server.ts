@@ -29,6 +29,8 @@ export interface RunningServer {
   stop(): Promise<void>;
   /** true när den här körningen startade appen, false när en app som redan svarade återanvändes. */
   started: boolean;
+  /** Katalogen som kommandot kördes i, när körningen startade appen. */
+  cwd?: string;
 }
 
 /**
@@ -135,7 +137,7 @@ export async function startServer(cfg: ServerConfig, baseDir: string, log: Logge
         );
       }
       log(`Servern svarar på ${cfg.url}.`);
-      return { started: true, stop };
+      return { started: true, stop, cwd };
     }
     await new Promise((r) => setTimeout(r, 500));
   }
