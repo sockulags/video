@@ -1,0 +1,25 @@
+{
+  "name": "agent-video",
+  "version": "0.1.0",
+  "description": "Spelar in narrerade och verifierade demovideor av webbappar: muspekare, klickeffekter, svensk berättarröst, undertexter och kontroller.",
+  "author": {
+    "name": "Lucas Skog"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "agent-video",
+    "shortDescription": "Narrerade och verifierade demovideor av webbappar",
+    "longDescription": "Spelar in en webbapp utifrån ett YAML-manus och levererar mp4 och GIF med muspekare, klickeffekter, svensk berättarröst och undertexter. Kontroller i manuset gör videon till ett bevis: stämmer inte appen med påståendet avbryts inspelningen.",
+    "developerName": "Lucas Skog",
+    "category": "Productivity",
+    "capabilities": [
+      "Narrerad demovideo",
+      "Verifierade kontroller i bild",
+      "GIF för pull requests"
+    ],
+    "defaultPrompt": [
+      "Spela in en demovideo som visar att den nya funktionen fungerar.",
+      "Gör en kort användarguide som video för det här flödet."
+    ]
+  }
+}
