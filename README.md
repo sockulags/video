@@ -140,10 +140,23 @@ visar originaltexten.
 
 ## För agenter
 
-Kopiera [`skill/agent-video/SKILL.md`](skill/agent-video/SKILL.md) till
-`~/.claude/skills/agent-video/` (eller in i ditt projekts `.claude/skills/`) så
-vet Claude Code hur tjänsten används. Filen fungerar också som instruktion för
-andra agenter.
+Repot är också en Claude Code-plugin och en egen marketplace. Installera den i Claude Code:
+
+```text
+/plugin marketplace add sockulags/video
+/plugin install agent-video@agent-video
+```
+
+Pluginet innehåller skillen [`skills/agent-video/SKILL.md`](skills/agent-video/SKILL.md), som
+startar programmet med `node "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-run.mjs"`. Den globala
+installationen ovan behövs då inte. Första körningen installerar beroendena (`npm ci`) och
+bygger programmet i pluginets katalog; efter det startar kommandot direkt. Rösten och
+webbläsaren installeras som vanligt med `setup`.
+
+Versionen i `.claude-plugin/plugin.json` och `.codex-plugin/plugin.json` ska vara densamma som
+i `package.json`, annars ser Claude Code ingen uppdatering. `npm test` kontrollerar det.
+
+Skillen fungerar också som instruktion för andra agenter.
 
 ## Node-API
 

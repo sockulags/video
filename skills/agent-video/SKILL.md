@@ -10,9 +10,28 @@ med muspekare, klickeffekter, svensk röst och undertexter. **Kontroller (`expec
 manuset gör videon till ett bevis**: stämmer inte appens beteende med det manuset påstår
 avbryts inspelningen (avslutningskod 4) och ingen video skapas.
 
+## Kommandot
+
+`agent-video` i den här skillen betyder alltid:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-run.mjs"
+```
+
+Skriv ut hela kommandot varje gång, även om `agent-video` finns i PATH: en annan installation
+kan ha en annan version. Står `${CLAUDE_PLUGIN_ROOT}` kvar oersatt ovan (en annan agent än
+Claude Code) är pluginroten katalogen två nivåer ovanför den här filens katalog.
+
+Första körningen efter en installation eller uppdatering installerar beroendena och bygger
+programmet, en eller två minuter. Ge det första kommandot minst 5 minuters timeout. Loggen
+går till stderr, så `--json` ger fortfarande ren JSON på stdout.
+
 ## Arbetsgång – följ alla steg
 
 1. **Installation** (en gång per dator): `agent-video doctor` → vid behov `agent-video setup`.
+   `setup` laddar ner Piper och den svenska rösten till `%LOCALAPPDATA%\agent-video`
+   (eller `~/.cache/agent-video`). Manusformatet beskrivs fullständigt i
+   `${CLAUDE_PLUGIN_ROOT}/docs/MANUS.md`.
 
 2. **Förstå vad som ska bevisas.** Läs ändringen. Formulera 2–5 påståenden som videon ska
    visa ("en ny uppgift hamnar överst", "räknaren ökar"). Varje påstående blir en `expect`.

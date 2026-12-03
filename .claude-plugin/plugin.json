@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "agent-video",
+  "displayName": "agent-video",
+  "version": "0.1.0",
+  "description": "Spelar in narrerade och verifierade demovideor av webbappar: muspekare, klickeffekter, svensk berättarröst, undertexter och kontroller.",
+  "author": {
+    "name": "Lucas Skog"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/sockulags/video",
+  "keywords": ["video", "demo", "screencast", "verifiering", "tts"]
+}

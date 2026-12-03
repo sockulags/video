@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "agent-video",
+  "description": "Narrerade och verifierade demovideor av webbappar för AI-agenter.",
+  "owner": {
+    "name": "Lucas Skog"
+  },
+  "plugins": [
+    {
+      "name": "agent-video",
+      "source": "./",
+      "description": "Spelar in narrerade och verifierade demovideor av webbappar.",
+      "category": "Productivity"
+    }
+  ]
+}
