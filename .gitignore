@@ -4,3 +4,4 @@ out/
 *.log
 .agent-video/
 .install-lock/
+__pycache__/

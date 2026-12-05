@@ -124,7 +124,7 @@ export async function render(script: Script, opts: RenderOptions): Promise<Rende
   const pace = PACES[script.pace ?? "normal"];
   const width = even(viewport.width * scale);
   const height = even(viewport.height * scale);
-  const voice = resolveVoiceOptions(script.voice);
+  const voice = resolveVoiceOptions(script.voice, opts.baseDir);
   const subs = {
     burnIn: script.subtitles?.burnIn ?? true,
     embed: script.subtitles?.embed ?? true,

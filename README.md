@@ -124,6 +124,7 @@ manuset påstår).
 | `piper` (standard) | `sv_SE-alma-medium` (kvinna, standard), `sv_SE-nst-medium` (man), `sv_SE-lisa-medium` (kvinna) | Lokal neural röst, gratis, fungerar offline. `agent-video setup --voice sv_SE-nst-medium` för att hämta fler. |
 | `azure` | `sv-SE-SofieNeural`, `sv-SE-MattiasNeural`, `sv-SE-HilleviNeural` | Högst kvalitet. Kräver en Azure Speech-resurs: sätt `AZURE_SPEECH_KEY` och `AZURE_SPEECH_REGION`. |
 | `windows` | Installerade Windows-röster | Använder Windows egna röster (OneCore/SAPI). Kräver att svenska talpaketet är installerat. |
+| `chatterbox` | Din egen röst – en sökväg till ett ljudklipp | Lokal röstkloning med [Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox). Gratis och offline, men kräver helst ett NVIDIA-grafikkort. Se [Klona en röst](#klona-en-röst-chatterbox). |
 | `none` | – | Tyst, med uppskattad taltid. För snabba provkörningar (`--preview`). |
 
 Provlyssna: `agent-video say "Hej! Så här låter jag." -o prov.wav --voice sv_SE-nst-medium`
@@ -133,6 +134,50 @@ separat av `setup` – det länkas inte in i den här koden. Rösterna har egna 
 sina modellkort: `alma` CC BY 4.0 (ange källa, t.ex. "Röst: Piper alma, NST/Språkbanken,
 CC BY 4.0"), `nst` CC0 (fri), `lisa` ingen angiven licens – undvik den för publicerat material
 tills licensen är utredd. Azure- och Windows-röster följer Microsofts villkor.
+
+### Klona en röst (Chatterbox)
+
+`chatterbox` läser manuset med en röst som klonas från ett kort ljudklipp. Allt körs på din
+egen dator. Installera en gång (kräver Python 3.10–3.13, helst 3.11):
+
+```powershell
+winget install Python.Python.3.11           # om den saknas
+agent-video setup --provider chatterbox     # PyTorch med CUDA + chatterbox-tts + modellen (flera GB)
+agent-video doctor                          # ska visa ditt grafikkort på Chatterbox-raden
+```
+
+Med ett NVIDIA-kort installeras PyTorch med CUDA, och då går det ungefär i realtid. Utan
+grafikkort fungerar det också, men då tar det lång tid. Miljön och modellen hamnar i
+`%LOCALAPPDATA%\agent-video` (`chatterbox-venv` och `huggingface`).
+
+Spela in ett **referensklipp**: 5–15 sekunder tydligt tal i ett tyst rum, gärna i samma
+tonläge som videon ska ha. Formatet spelar ingen roll (wav, mp3, m4a …). Provlyssna sedan:
+
+```powershell
+agent-video say "Hej! Så här låter min klonade röst." --provider chatterbox --voice min-röst.wav -o prov.wav
+```
+
+I manuset anges klippet relativt manusfilen:
+
+```yaml
+voice:
+  provider: chatterbox
+  voice: röster/min-röst.wav
+  chatterbox:              # valfritt
+    exaggeration: 0.5      # inlevelse, 0–2 (0.5 = neutralt)
+    cfgWeight: 0.5         # 0–1, lägre ger lugnare tal
+    temperature: 0.8       # lägre ger stabilare tal
+    seed: 0                # byt om du vill höra en ny tolkning
+```
+
+Samma text, klipp och inställningar ger samma ljud, och allt cachas. Låter en replik fel,
+skriv om den lite eller byt `seed`. `speed` fungerar som för de andra rösterna. Chatterbox
+har ingen egen inställning för hastighet, så tempot ändras i efterhand utan att tonhöjden
+påverkas. Utan `voice` används modellens inbyggda (engelska) röst.
+
+**Bara röster du får använda.** Klona din egen röst, eller en röst vars ägare har gett sitt
+tillstånd. Chatterbox (MIT-licens) lägger in ett osynligt vattenmärke
+([Perth](https://github.com/resemble-ai/Perth)) i allt ljud den skapar.
 
 Talet cachas, så att rendera om samma manus går fort. Vanliga förkortningar
 ("t.ex.", "bl.a.", "20 %") uttalas automatiskt som hela ord, medan undertexten

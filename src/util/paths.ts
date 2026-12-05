@@ -18,6 +18,9 @@ export function dataDir(): string {
 
 export const voicesDir = () => path.join(dataDir(), "voices");
 export const piperVenvDir = () => path.join(dataDir(), "piper-venv");
+export const chatterboxVenvDir = () => path.join(dataDir(), "chatterbox-venv");
+/** Hugging Face-cachen för Chatterbox-modellen (några GB). */
+export const huggingFaceDir = () => path.join(dataDir(), "huggingface");
 export const ttsCacheDir = () => path.join(dataDir(), "tts-cache");
 
 export function venvPython(venv: string): string {

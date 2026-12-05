@@ -184,18 +184,28 @@ export type Step = z.infer<typeof StepSchema>;
 export const VoiceSchema = z
   .object({
     provider: z
-      .enum(["piper", "azure", "windows", "none"])
+      .enum(["piper", "azure", "windows", "chatterbox", "none"])
       .optional()
       .describe(
-        '"piper" (standard, lokal neural röst), "azure" (Azure AI Speech, kräver nyckel), "windows" (Windows inbyggda röster), "none" (tyst, uppskattad tid – för snabba provkörningar).',
+        '"piper" (standard, lokal neural röst), "azure" (Azure AI Speech, kräver nyckel), "windows" (Windows inbyggda röster), "chatterbox" (lokal röstkloning, kräver helst NVIDIA-grafikkort), "none" (tyst, uppskattad tid – för snabba provkörningar).',
       ),
     voice: z
       .string()
       .optional()
-      .describe('Röstnamn. Piper: "sv_SE-alma-medium" (standard), "sv_SE-lisa-medium", "sv_SE-nst-medium". Azure: "sv-SE-SofieNeural". Windows: del av röstnamnet.'),
+      .describe('Röstnamn. Piper: "sv_SE-alma-medium" (standard), "sv_SE-lisa-medium", "sv_SE-nst-medium". Azure: "sv-SE-SofieNeural". Windows: del av röstnamnet. Chatterbox: sökväg (relativt manuset) till ett ljudklipp på 5–15 s med rösten som ska klonas.'),
     language: z.string().optional().describe('Språkkod, standard "sv-SE".'),
     speed: z.number().min(0.5).max(2).optional().describe("Talhastighet, 1 = normal. 0.9 är lite lugnare."),
     volume: z.number().min(0).max(3).optional(),
+    chatterbox: z
+      .object({
+        exaggeration: z.number().min(0).max(2).optional().describe("Inlevelse, 0.5 = neutralt (standard). Högre ger mer känsla."),
+        cfgWeight: z.number().min(0).max(1).optional().describe("0.5 (standard). Lägre ger lugnare, långsammare tal."),
+        temperature: z.number().min(0.05).max(2).optional().describe("Variation, 0.8 (standard). Lägre ger stabilare tal."),
+        seed: z.number().int().min(0).optional().describe("Slumpfrö (standard 0). Byt för att få en ny tolkning av talet."),
+      })
+      .strict()
+      .optional()
+      .describe('Inställningar för provider "chatterbox".'),
   })
   .strict();
 

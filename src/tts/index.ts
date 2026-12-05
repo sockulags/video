@@ -6,6 +6,7 @@ import { decodeToPcm, SAMPLE_RATE, type Pcm } from "../render/audio.js";
 import { ttsCacheDir } from "../util/paths.js";
 import type { Logger } from "../util/log.js";
 import { AzureEngine, DEFAULT_AZURE_VOICE } from "./azure.js";
+import { ChatterboxEngine } from "./chatterbox.js";
 import { splitIntoCues, splitSentences, toSpokenText } from "./chunk.js";
 import { DEFAULT_PIPER_VOICE, PiperEngine } from "./piper.js";
 import type { TtsEngine, VoiceOptions } from "./types.js";
@@ -13,20 +14,29 @@ import { WindowsEngine } from "./windows.js";
 
 export type { VoiceOptions } from "./types.js";
 
-export function resolveVoiceOptions(v: Partial<VoiceOptions> | undefined): VoiceOptions {
+/**
+ * Fyller i standardvärden. `baseDir` är katalogen som relativa sökvägar utgår från
+ * (Chatterbox referensklipp anges relativt manuset).
+ */
+export function resolveVoiceOptions(v: Partial<VoiceOptions> | undefined, baseDir?: string): VoiceOptions {
   const provider = v?.provider ?? (process.env.AGENT_VIDEO_TTS as VoiceOptions["provider"] | undefined) ?? "piper";
   const defaultVoice = provider === "azure" ? DEFAULT_AZURE_VOICE : provider === "piper" ? DEFAULT_PIPER_VOICE : "";
+  let voice = v?.voice ?? defaultVoice;
+  if (provider === "chatterbox" && voice) voice = path.resolve(baseDir ?? process.cwd(), voice);
   return {
     provider,
-    voice: v?.voice ?? defaultVoice,
+    voice,
     language: v?.language ?? "sv-SE",
     speed: v?.speed ?? 1,
     volume: v?.volume ?? 1,
+    ...(v?.chatterbox ? { chatterbox: v.chatterbox } : {}),
   };
 }
 
-export function createEngine(opts: VoiceOptions): TtsEngine | null {
+export function createEngine(opts: VoiceOptions, log?: Logger): TtsEngine | null {
   switch (opts.provider) {
+    case "chatterbox":
+      return new ChatterboxEngine(opts, log);
     case "piper":
       return new PiperEngine(opts);
     case "azure":
@@ -92,7 +102,7 @@ export class Narrator {
     /** Paus mellan meningar inom samma replik, sekunder. */
     private readonly sentenceGap = 0.28,
   ) {
-    this.engine = createEngine(opts);
+    this.engine = createEngine(opts, log);
   }
 
   /** Syntetiserar en replik. `caption` (om angiven) styr undertexten men inte talet. */
