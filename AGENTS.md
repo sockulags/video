@@ -5,7 +5,9 @@
   integrationstesterna använder `voice.provider: none`).
 - Struktur:
   - `src/script/` – manusschema (zod) och inläsning
-  - `src/tts/` – röstmotorer (piper, azure, windows), textuppdelning och cache
+  - `src/tts/` – röstmotorer (piper, azure, windows, chatterbox), textuppdelning och cache.
+    Piper och Chatterbox körs som långlivade Python-processer (`scripts/*_worker.py`) via `src/tts/worker.ts`.
+    Testerna kör Chatterbox-skriptet mot låtsasmoduler i `test/fixtures/chatterbox-stub/` (Python + numpy krävs).
   - `src/browser/` – överlägget (pekare, klickeffekt, kort), regissören (handlingar), inspelaren (CDP screencast)
   - `src/render/` – ljudmix, undertexter, ffmpeg-sammansättning
   - `src/render.ts` – huvudflödet; `src/cli.ts` – kommandoraden

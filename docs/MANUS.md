@@ -21,8 +21,8 @@ scale: 1.5                                 # 1280x720 × 1.5 = 1920x1080-video (
 fps: 30
 pace: normal                               # slow | normal | fast
 voice:
-  provider: piper                          # piper | azure | windows | none
-  voice: sv_SE-alma-medium
+  provider: piper                          # piper | azure | windows | chatterbox | none
+  voice: sv_SE-alma-medium                 # chatterbox: sökväg till ett ljudklipp att klona
   speed: 1.0                               # 0.9 = lite lugnare
 camera:
   zoom: auto                               # auto | off – lugn inzoomning där det händer

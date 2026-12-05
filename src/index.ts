@@ -3,6 +3,7 @@ export { loadScriptFile, parseScript, validateScript, ScriptError } from "./scri
 export { ScriptSchema, scriptJsonSchema, type Script, type Step, type Action } from "./script/schema.js";
 export { Narrator, resolveVoiceOptions } from "./tts/index.js";
 export { setupPiper, piperStatus, DEFAULT_PIPER_VOICE } from "./tts/piper.js";
+export { setupChatterbox, chatterboxStatus } from "./tts/chatterbox.js";
 export type { Cue } from "./render/subtitles.js";
 export { inspect, type InspectResult } from "./inspect.js";
 export { explore, collectInteractive, type ExploreResult } from "./explore.js";

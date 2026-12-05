@@ -13,9 +13,10 @@ import { loadScriptFile, ScriptError } from "./script/load.js";
 import { scriptJsonSchema } from "./script/schema.js";
 import { AZURE_SWEDISH_VOICES, azureEndpoint } from "./tts/azure.js";
 import { Narrator, resolveVoiceOptions } from "./tts/index.js";
+import { chatterboxGpuStatus, chatterboxStatus, setupChatterbox } from "./tts/chatterbox.js";
 import { DEFAULT_PIPER_VOICE, PIPER_SWEDISH_VOICES, piperStatus, setupPiper } from "./tts/piper.js";
 import { listWindowsVoices } from "./tts/windows.js";
-import { TtsSetupError } from "./tts/types.js";
+import { TtsSetupError, type VoiceOptions } from "./tts/types.js";
 import { mix, writeWav } from "./render/audio.js";
 import { ffmpeg, ffmpegPath } from "./util/ffmpeg.js";
 import { log, setQuiet } from "./util/log.js";
@@ -37,6 +38,8 @@ Användning:
   agent-video login <url> [-o auth.json]          Logga in manuellt och spara sessionen (browser.storageState)
   agent-video init [manus.yaml]           Skriv ett exempelmanus att utgå från
   agent-video setup [--voice <id>]        Installera röst (Piper) och webbläsare – en gång
+  agent-video setup --provider chatterbox [--voice klipp.wav]
+                                          Installera röstkloning (Chatterbox, NVIDIA-grafikkort rekommenderas)
   agent-video doctor [--json]             Kontrollera att allt är installerat
   agent-video voices [--provider <p>]     Lista röster
   agent-video say "<text>" [-o fil.wav]   Provlyssna rösten
@@ -49,8 +52,8 @@ Flaggor:
       --headed     Visa webbläsarfönstret under inspelningen
       --keep-temp  Spara arbetskatalogen (bildrutor, ljud) för felsökning
       --quiet      Inga loggar
-      --voice      Röst-id (setup/say), t.ex. ${DEFAULT_PIPER_VOICE}
-      --provider   piper | azure | windows | none
+      --voice      Röst-id (setup/say), t.ex. ${DEFAULT_PIPER_VOICE} – för chatterbox en ljudfil att klona
+      --provider   piper | azure | windows | chatterbox | none
 
 Utdata från render: video.mp4 + .srt + .vtt + .jpg (omslagsbild) + .json (tidslinje).
 Dokumentation av manusformatet: docs/MANUS.md
@@ -62,7 +65,7 @@ title: "Ny funktion: Filtrera uppgifter"
 url: http://localhost:5173
 pace: normal            # slow | normal | fast
 voice:
-  provider: piper       # piper (lokal, gratis) | azure | windows | none
+  provider: piper       # piper (lokal, gratis) | azure | windows | chatterbox (klonad röst) | none
   voice: ${DEFAULT_PIPER_VOICE}
 steps:
   - do:
@@ -250,6 +253,7 @@ async function cmdDoctor(json: boolean, voice: string) {
   }
   const browser = await browserStatus();
   const piper = piperStatus(voice);
+  const chatterbox = chatterboxStatus().pythonReady ? await chatterboxGpuStatus() : { installed: false, cuda: false, gpu: null };
   const report = {
     ok: !!ffmpegVersion && (browser.chromium || process.platform === "win32") && piper.pythonReady && piper.modelReady,
     platform: `${process.platform} ${process.arch}`,
@@ -265,6 +269,7 @@ async function cmdDoctor(json: boolean, voice: string) {
       piper: { ok: piper.pythonReady && piper.modelReady, python: piper.python, voice, model: piper.model, modelReady: piper.modelReady },
       azure: { ok: !!process.env.AZURE_SPEECH_KEY && !!azureEndpoint(), configured: !!process.env.AZURE_SPEECH_KEY },
       windows: { ok: process.platform === "win32" },
+      chatterbox: { ok: chatterbox.installed, cuda: chatterbox.cuda, gpu: chatterbox.gpu },
     },
   };
   if (json) process.stdout.write(JSON.stringify(report, null, 2) + "\n");
@@ -279,12 +284,19 @@ async function cmdDoctor(json: boolean, voice: string) {
         `${mark(report.tts.piper.ok)} Piper    röst ${voice}${report.tts.piper.ok ? "" : " – kör `agent-video setup`"}`,
         `${mark(report.tts.azure.ok)} Azure    (valfritt, kräver AZURE_SPEECH_KEY + AZURE_SPEECH_REGION)`,
         `${mark(report.tts.windows.ok)} Windows-röster (valfritt, endast Windows)`,
+        `${mark(report.tts.chatterbox.ok)} Chatterbox (valfritt, röstkloning)${
+          !chatterbox.installed
+            ? " – kör `agent-video setup --provider chatterbox`"
+            : chatterbox.cuda
+              ? ` – grafikkort: ${chatterbox.gpu}`
+              : " – inget grafikkort hittades, körs på processorn (långsamt)"
+        }`,
       ].join("\n") + "\n",
     );
   }
 }
 
-async function cmdSetup(voice: string, skipBrowser: boolean) {
+async function cmdSetup(provider: string, voice: string | undefined, skipBrowser: boolean) {
   const browser = await browserStatus();
   if (!skipBrowser && !browser.chromium) {
     log("Installerar Chromium för Playwright…");
@@ -294,9 +306,15 @@ async function cmdSetup(voice: string, skipBrowser: boolean) {
       else throw err;
     });
   }
-  await setupPiper(voice, log);
+  if (provider === "chatterbox") await setupChatterbox(log);
+  else if (provider === "piper") await setupPiper(voice ?? DEFAULT_PIPER_VOICE, log);
+  else throw new TtsSetupError(`setup kan installera "piper" eller "chatterbox", inte "${provider}".`);
   log("Testar rösten…");
-  const narrator = new Narrator(resolveVoiceOptions({ provider: "piper", voice }), await tmp(), log);
+  const narrator = new Narrator(
+    resolveVoiceOptions({ provider, voice: voice ?? (provider === "piper" ? DEFAULT_PIPER_VOICE : undefined) }),
+    await tmp(),
+    log,
+  );
   const n = await narrator.narrate("Hej! Rösten fungerar.");
   await narrator.close();
   log(`Klart. Testrepliken blev ${n.duration.toFixed(1)} s lång. Kör \`agent-video doctor\` för status.`);
@@ -314,6 +332,15 @@ async function cmdVoices(provider: string | undefined, json: boolean) {
     all.piper = PIPER_SWEDISH_VOICES.map((v) => ({ ...v, installed: piperStatus(v.id).modelReady }));
   if (!provider || provider === "azure") all.azure = AZURE_SWEDISH_VOICES;
   if (!provider || provider === "windows") all.windows = await listWindowsVoices();
+  if (!provider || provider === "chatterbox")
+    all.chatterbox = [
+      {
+        id: "<ljudfil>",
+        language: "sv-SE",
+        description: "Klonar rösten i ett eget klipp på 5–15 s (voice: min-röst.wav)",
+        installed: chatterboxStatus().pythonReady,
+      },
+    ];
   if (json) process.stdout.write(JSON.stringify(all, null, 2) + "\n");
   else
     for (const [p, list] of Object.entries(all)) {
@@ -410,7 +437,7 @@ export async function main(argv = process.argv.slice(2)) {
     }
     case "setup":
       try {
-        return await cmdSetup(values.voice ?? DEFAULT_PIPER_VOICE, !!values["skip-browser"]);
+        return await cmdSetup((values.provider as VoiceOptions["provider"]) ?? "piper", values.voice, !!values["skip-browser"]);
       } catch (err) {
         fail(3, (err as Error).message, false);
       }
